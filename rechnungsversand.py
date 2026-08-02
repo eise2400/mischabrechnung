@@ -1,5 +1,10 @@
 # Rechnungsversand für Mischabrechnung
-VERSION = "1.3.2"
+VERSION = "1.3.3"
+# Version 1.3.3 vom 02.08.2026
+# - Zugangsdaten, Firmendaten und Schalter (BCC, EMAIL_senden, ZUGFERD_AKTIV,
+#   ...) in eigene config.py ausgelagert (siehe config.example.py); config.py
+#   wird nicht mehr versioniert, damit keine Zugangs-/Firmendaten auf GitHub
+#   landen
 # Version 1.3.2 vom 02.08.2026
 # - generate_from_file()-Aufruf versionsrobust (Introspektion statt fester
 #   Parameternamen)
@@ -43,93 +48,16 @@ import random
 
 from facturx import generate_from_file
 
-# GMX Mail Server Setup
-SMTP_SERVER = 'mail.gmx.net'
-SMTP_PORT = 587
-GMX_EMAIL = 'xy@gmx.de'
-GMX_PASSWORD = '1234'
-
-BCC = True  # False - Blindkopie an den Versenden schicken?
-EML_Datei_sichern = False  # True - Die versendete E-Mail als .eml Datei sichern?
-EMAIL_senden = True # False - E-Mail tatsächlich versenden oder (zu Testzwecken) nicht?
-
-# Verzeichnisse
-SOURCE_DIR = "C:\\Mischabrechnung\\Rechnungen\\VonAccess"
-DRUCK_DIR = "C:\\Mischabrechnung\\Rechnungen\\Drucken"
-EMAIL_DIR = "C:\\Mischabrechnung\\Rechnungen\\Versenden"
-ABLAGE_DIR = "C:\\Mischabrechnung\\Rechnungen\\Ablage"
-
-# E-Mail-Vorlagen
-EMAIL_DU = "C:\\Mischabrechnung\\Rechnungen\\Vorlage-Du.txt"
-EMAIL_SIE = "C:\\Mischabrechnung\\Rechnungen\\Vorlage-Sie.txt"
-EMAIL_FIRMA = "C:\\Mischabrechnung\\Rechnungen\\Vorlage-Sie.txt"
-EMAIL_DU_HTML = "C:\\Mischabrechnung\\Rechnungen\\Vorlage-Du.html"
-EMAIL_SIE_HTML = "C:\\Mischabrechnung\\Rechnungen\\Vorlage-Sie.html"
-EMAIL_FIRMA_HTML = "C:\\Mischabrechnung\\Rechnungen\\Vorlage-Sie.html"
-
-# ---------------------------------------------------------------------------
-# ZUGFeRD / Factur-X Einstellungen
-# ---------------------------------------------------------------------------
-
-# Master-Schalter: bei False verhält sich das Skript wie vorher (reines PDF
-# aus Access, ohne eingebettete E-Rechnungsdaten). Für den Rollback im
-# Notfall auf False setzen.
-ZUGFERD_AKTIV = True
-
-# Genutztes Profil. EN16931 ("COMFORT") ist der in Deutschland gebräuchliche
-# Mindeststandard für B2B-E-Rechnungen.
-ZUGFERD_PROFILE = "urn:cen.eu:en16931:2017"
-
-# XSD-Validierung der erzeugten XML vor dem Einbetten. Empfehlenswert=True,
-# sobald das Skript einmal erfolgreich gegen echte Access-Exporte gelaufen
-# ist. Bis dahin ggf. auf False stellen, falls die factur-x-Installation die
-# XSD-Dateien nicht mitgebracht hat.
-ZUGFERD_XSD_PRUEFEN = True
-
-# Eigene Firmendaten (Verkäufer). Aus der bestehenden Rechnungsvorlage
-# (Rechnung_78078.pdf) entnommen - bitte prüfen/anpassen!
-SELLER_NAME = "Florian Marxreiter – Mahl- und Mischdienst"
-SELLER_STREET = "Dorfstraße 1"
-SELLER_POSTCODE = "93342"
-SELLER_CITY = "Mitterfecking"
-SELLER_COUNTRY = "DE"
-SELLER_PHONE = "09441 6773087"
-SELLER_EMAIL = GMX_EMAIL
-SELLER_VAT_ID = ""                   # USt-IdNr. (schemeID "VA"), falls vorhanden
-SELLER_TAX_NUMBER = "126/248/30588"  # Steuernummer (schemeID "FC"), falls keine USt-IdNr.
-SELLER_IBAN = "DE64750690140000252018"
-SELLER_BIC = "GENODEF1ABS"
-SELLER_BANK_NAME = "Raiffeisenbank Kreis Kelheim eG"
-
-DEFAULT_COUNTRY = "DE"   # Access liefert kein Länderfeld für den Kunden
-CURRENCY_CODE = "EUR"
-
-# Access liefert Mengeneinheiten als freien Text (z.B. "l", "kg", "dt").
-# ZUGFeRD/CII verlangt UN/ECE-Rec.-20-Codes. Bei Bedarf ergänzen, sobald in
-# Access weitere Einheiten vorkommen.
-UNIT_CODE_MAP = {
-    'l': 'LTR', 'ltr': 'LTR', 'liter': 'LTR',
-    'kg': 'KGM', 'kilogramm': 'KGM',
-    'dt': 'DTN', 'dezitonne': 'DTN',
-    'g': 'GRM',
-    't': 'TNE', 'tonne': 'TNE',
-    'stk': 'C62', 'stück': 'C62', 'st': 'C62',
-    'h': 'HUR', 'std': 'HUR', 'stunde': 'HUR',
-    'm': 'MTR', 'm2': 'MTK', 'm3': 'MTQ',
-    'pausch': 'C62', 'pauschal': 'C62',
-}
-UNIT_CODE_DEFAULT = 'C62'  # "Stück" als Fallback
-
-# Auftragsposition_UStTyp aus Access (bisher beobachtet: "N" = Normalsatz,
-# "E" = ermäßigter Satz) wird nur zur Unterscheidung bei 0% Steuersatz
-# herangezogen; solange der Steuersatz > 0 ist, wird ohnehin die
-# EN16931-Kategorie "S" (Regelbesteuerung, unabhängig vom Satz) verwendet.
-# TODO: an tatsächlich vorkommende UStTyp-Codes anpassen, sobald bekannt.
-USTTYP_ZERO_RATE_CATEGORY_MAP = {
-    'E': 'E',   # steuerbefreit
-    '0': 'Z',   # 0%, aber steuerbar
-}
-USTTYP_ZERO_RATE_DEFAULT = 'E'
+# Zugangsdaten, Firmendaten und Schalter stehen in config.py (siehe
+# config.example.py als Vorlage) - diese Datei wird bewusst NICHT versioniert
+# (.gitignore), damit keine Zugangsdaten/Firmendaten nach GitHub gelangen.
+try:
+    from config import *
+except ImportError:
+    raise SystemExit(
+        "config.py nicht gefunden. Bitte config.example.py nach config.py "
+        "kopieren und mit den eigenen Zugangs- und Firmendaten befuellen."
+    )
 
 RSM_NS = "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"
 RAM_NS = "urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100"

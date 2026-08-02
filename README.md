@@ -15,30 +15,42 @@ eingebettet, bevor es gedruckt oder versendet wird.
 
 ```
 pip install -r requirements.txt
+cp config.example.py config.py
 ```
+
+Anschließend `config.py` mit den eigenen Zugangs- und Firmendaten befüllen
+(siehe unten). `config.py` enthält Zugangsdaten (SMTP-Passwort) und
+Firmendaten und wird bewusst **nicht** versioniert (`.gitignore`) - sie
+landet also nie auf GitHub. `config.example.py` ist die im Repo
+versionierte Vorlage/Dokumentation ohne echte Zugangsdaten.
 
 ## Setup / Anpassungen vor dem produktiven Einsatz
 
-Die folgenden Punkte im Skript **müssen geprüft/angepasst werden**, bevor die
-erzeugten Dateien als echte E-Rechnungen versendet werden:
+Die folgenden Punkte in **`config.py`** (nicht im Skript selbst) müssen
+geprüft/angepasst werden, bevor die erzeugten Dateien als echte
+E-Rechnungen versendet werden:
 
-1. **Verkäuferdaten** (`SELLER_*`-Konstanten): Aus der bestehenden
-   Rechnungsvorlage (Beispiel-PDF) übernommen. Bitte insbesondere
+1. **GMX_EMAIL / GMX_PASSWORD**: Echte SMTP-Zugangsdaten eintragen.
+2. **Verkäuferdaten** (`SELLER_*`): Aus der bestehenden Rechnungsvorlage
+   (Beispiel-PDF) übernommen. Bitte insbesondere
    `SELLER_VAT_ID`/`SELLER_TAX_NUMBER`, IBAN/BIC und Adresse gegenprüfen.
-2. **Mengeneinheiten** (`UNIT_CODE_MAP`): Access liefert Einheiten als
+3. **Mengeneinheiten** (`UNIT_CODE_MAP`): Access liefert Einheiten als
    Freitext (`l`, `kg`, `dt`, ...). Bisher unbekannte Einheiten fallen auf
    `C62` (Stück) zurück und werden im Log als Warnung ausgegeben - die
    Zuordnung sollte dann ergänzt werden.
-3. **UStTyp-Codes** (`USTTYP_ZERO_RATE_CATEGORY_MAP`): Wird nur zur
+4. **UStTyp-Codes** (`USTTYP_ZERO_RATE_CATEGORY_MAP`): Wird nur zur
    Unterscheidung bei 0% Steuersatz benötigt (steuerbefreit vs. "echt" 0%
    steuerbar). Solange der Steuersatz > 0 ist, verwendet das Skript ohnehin
    automatisch die EN16931-Kategorie "S".
-4. **ZUGFERD_XSD_PRUEFEN**: Standardmäßig aktiv (`True`), damit ungültige
+5. **ZUGFERD_XSD_PRUEFEN**: Standardmäßig aktiv (`True`), damit ungültige
    XML nicht unbemerkt in Umlauf kommt. Erfordert, dass die factur-x-Library
    ihre XSD-Dateien lokal zur Verfügung hat (Standard bei `pip install`).
-5. **ZUGFERD_AKTIV**: Not-Aus-Schalter. Bei `False` verhält sich das Skript
+6. **ZUGFERD_AKTIV**: Not-Aus-Schalter. Bei `False` verhält sich das Skript
    wie vor der ZUGFeRD-Umstellung (reines Access-PDF ohne eingebettete
    E-Rechnung).
+7. **BCC / EML_Datei_sichern / EMAIL_senden**: Betriebs-Schalter für den
+   E-Mail-Versand (Blindkopie, .eml-Sicherung, tatsächlicher Versand vs.
+   Testlauf).
 
 ## Fehlerverhalten
 
