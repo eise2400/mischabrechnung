@@ -1,5 +1,12 @@
 # Rechnungsversand für Mischabrechnung
-VERSION = "1.3.4"
+VERSION = "1.3.5"
+# Version 1.3.5 vom 02.08.2026
+# - factur-x-Ausgaben erschienen trotz stdout/stderr-Redirect (Python-
+#   Objektebene) weiterhin auf dem Bildschirm - vermutlich ein
+#   logging.StreamHandler, der beim Import bereits eine feste Referenz auf
+#   den echten stderr-Stream gebunden hatte. Umleitung jetzt auf
+#   Betriebssystem-Dateideskriptor-Ebene (os.dup2), fängt ausnahmslos jede
+#   Ausgabe ab, unabhängig vom Ausgabemechanismus.
 # Version 1.3.4 vom 02.08.2026
 # - INFO-Ausgaben von factur-x wurden trotz Logging-Filter weiter auf dem
 #   Bildschirm angezeigt, da factur-x offenbar per print() statt über das
@@ -43,7 +50,9 @@ import xml.etree.ElementTree as ET
 import re
 import inspect
 import io
+import sys
 import contextlib
+import tempfile
 from datetime import datetime
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
@@ -378,6 +387,59 @@ def build_zugferd_xml(root, rechnung_id):
     return b'<?xml version="1.0" encoding="UTF-8"?>' + ET.tostring(invoice, encoding='utf-8')
 
 
+@contextlib.contextmanager
+def _suppress_stdout_stderr_to_log(logger_name='facturx'):
+    """Fängt jede Ausgabe auf stdout/stderr während des with-Blocks ab und
+    schreibt sie ausschließlich in die Log-Datei (nie auf den Bildschirm) -
+    auch dann, wenn diese Ausgabe nicht per print()/logging über das
+    Python-Objekt sys.stdout/sys.stderr läuft, sondern z.B. von einem
+    logging.StreamHandler stammt, der schon beim Import eine feste Referenz
+    auf den echten stdout/stderr-Stream gebunden hat (dagegen hilft
+    contextlib.redirect_stdout/stderr allein nicht). Dazu wird auf
+    Betriebssystem-Dateideskriptor-Ebene umgeleitet, nicht nur auf
+    Python-Objektebene."""
+    try:
+        stdout_fd = sys.stdout.fileno()
+        stderr_fd = sys.stderr.fileno()
+    except (AttributeError, OSError, io.UnsupportedOperation):
+        stdout_fd = stderr_fd = None
+
+    if stdout_fd is None:
+        # Kein echter Dateideskriptor verfügbar (z.B. in manchen IDEs/Diensten) -
+        # Fallback auf reines Python-Objekt-Redirect.
+        captured = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(captured):
+                yield
+        finally:
+            text = captured.getvalue()
+            if text:
+                logging.getLogger(logger_name).debug(text)
+        return
+
+    saved_stdout_fd = os.dup(stdout_fd)
+    saved_stderr_fd = os.dup(stderr_fd)
+    tmp = tempfile.TemporaryFile(mode='w+b')
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.dup2(tmp.fileno(), stdout_fd)
+        os.dup2(tmp.fileno(), stderr_fd)
+        yield
+    finally:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.dup2(saved_stdout_fd, stdout_fd)
+        os.dup2(saved_stderr_fd, stderr_fd)
+        os.close(saved_stdout_fd)
+        os.close(saved_stderr_fd)
+        tmp.seek(0)
+        text = tmp.read().decode('utf-8', errors='replace')
+        tmp.close()
+        if text:
+            logging.getLogger(logger_name).debug(text)
+
+
 def _call_generate_from_file(pdf_path, xml_bytes, output_path):
     """Ruft facturx.generate_from_file() auf, ohne die exakten
     Parameternamen der installierten factur-x-Version vorauszusetzen (diese
@@ -409,14 +471,8 @@ def _call_generate_from_file(pdf_path, xml_bytes, output_path):
     if output_param:
         kwargs[output_param] = output_path
 
-    captured = io.StringIO()
-    try:
-        with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(captured):
-            result = generate_from_file(pdf_path, xml_bytes, **kwargs)
-    finally:
-        captured_text = captured.getvalue()
-        if captured_text:
-            logging.getLogger('facturx').debug(captured_text)
+    with _suppress_stdout_stderr_to_log():
+        result = generate_from_file(pdf_path, xml_bytes, **kwargs)
 
     if output_param:
         if not os.path.exists(output_path):
