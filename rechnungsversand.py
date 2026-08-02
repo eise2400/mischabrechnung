@@ -1,12 +1,20 @@
 # Rechnungsversand für Mischabrechnung
-VERSION = "1.3.5"
+VERSION = "1.3.6"
+# Version 1.3.6 vom 02.08.2026
+# - Die in 1.3.5 eingeführte Dateideskriptor-Umleitung (os.dup2) führte unter
+#   Windows zu "[WinError 6] Das Handle ist ungültig" und blockierte die
+#   Verarbeitung. Zurückgenommen und ersetzt durch: factur-x-Logger werden
+#   vor jedem Aufruf direkt auf WARNING gesetzt (Quelle statt Ausgabestrom),
+#   print()-Ausgaben weiterhin per contextlib.redirect_stdout/stderr
+#   abgefangen (reine Python-Objektebene, kein OS-Eingriff mehr).
 # Version 1.3.5 vom 02.08.2026
 # - factur-x-Ausgaben erschienen trotz stdout/stderr-Redirect (Python-
 #   Objektebene) weiterhin auf dem Bildschirm - vermutlich ein
 #   logging.StreamHandler, der beim Import bereits eine feste Referenz auf
 #   den echten stderr-Stream gebunden hatte. Umleitung jetzt auf
 #   Betriebssystem-Dateideskriptor-Ebene (os.dup2), fängt ausnahmslos jede
-#   Ausgabe ab, unabhängig vom Ausgabemechanismus.
+#   Ausgabe ab, unabhängig vom Ausgabemechanismus. HINWEIS: Dieser Ansatz
+#   wurde in 1.3.6 wieder zurückgenommen, siehe dort.
 # Version 1.3.4 vom 02.08.2026
 # - INFO-Ausgaben von factur-x wurden trotz Logging-Filter weiter auf dem
 #   Bildschirm angezeigt, da factur-x offenbar per print() statt über das
@@ -50,9 +58,7 @@ import xml.etree.ElementTree as ET
 import re
 import inspect
 import io
-import sys
 import contextlib
-import tempfile
 from datetime import datetime
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
@@ -387,55 +393,35 @@ def build_zugferd_xml(root, rechnung_id):
     return b'<?xml version="1.0" encoding="UTF-8"?>' + ET.tostring(invoice, encoding='utf-8')
 
 
+def _silence_facturx_loggers():
+    """Setzt alle bereits bekannten Logger mit Namenspräfix 'facturx' auf
+    WARNING, damit deren INFO-Meldungen erst gar nicht erzeugt werden - das
+    wirkt an der Quelle (Logger-Ebene), unabhängig davon, welche Handler
+    diese Logger besitzen (z.B. ein StreamHandler, der schon beim Import
+    eine feste Referenz auf den echten stdout/stderr-Stream gebunden hat -
+    dagegen hilft ein reiner Handler-Filter oder contextlib.redirect_stdout
+    allein nicht). Wird vor jedem generate_from_file()-Aufruf erneut
+    ausgeführt, da factur-x manche Logger erst beim ersten Gebrauch anlegt."""
+    for name, logger in list(logging.root.manager.loggerDict.items()):
+        if isinstance(logger, logging.Logger) and name.startswith('facturx'):
+            logger.setLevel(logging.WARNING)
+
+
 @contextlib.contextmanager
 def _suppress_stdout_stderr_to_log(logger_name='facturx'):
-    """Fängt jede Ausgabe auf stdout/stderr während des with-Blocks ab und
-    schreibt sie ausschließlich in die Log-Datei (nie auf den Bildschirm) -
-    auch dann, wenn diese Ausgabe nicht per print()/logging über das
-    Python-Objekt sys.stdout/sys.stderr läuft, sondern z.B. von einem
-    logging.StreamHandler stammt, der schon beim Import eine feste Referenz
-    auf den echten stdout/stderr-Stream gebunden hat (dagegen hilft
-    contextlib.redirect_stdout/stderr allein nicht). Dazu wird auf
-    Betriebssystem-Dateideskriptor-Ebene umgeleitet, nicht nur auf
-    Python-Objektebene."""
+    """Fängt print()-Ausgaben während des with-Blocks ab und schreibt sie
+    ausschließlich in die Log-Datei, nie auf den Bildschirm. Bewusst nur auf
+    Python-Objektebene (contextlib.redirect_stdout/stderr) und NICHT auf
+    Betriebssystem-Dateideskriptor-Ebene (os.dup2) - Letzteres hatte unter
+    Windows zu einem Hängenbleiben des Skripts geführt. Für über das
+    logging-Modul erzeugte Meldungen sorgt stattdessen
+    _silence_facturx_loggers() an der Quelle."""
+    captured = io.StringIO()
     try:
-        stdout_fd = sys.stdout.fileno()
-        stderr_fd = sys.stderr.fileno()
-    except (AttributeError, OSError, io.UnsupportedOperation):
-        stdout_fd = stderr_fd = None
-
-    if stdout_fd is None:
-        # Kein echter Dateideskriptor verfügbar (z.B. in manchen IDEs/Diensten) -
-        # Fallback auf reines Python-Objekt-Redirect.
-        captured = io.StringIO()
-        try:
-            with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(captured):
-                yield
-        finally:
-            text = captured.getvalue()
-            if text:
-                logging.getLogger(logger_name).debug(text)
-        return
-
-    saved_stdout_fd = os.dup(stdout_fd)
-    saved_stderr_fd = os.dup(stderr_fd)
-    tmp = tempfile.TemporaryFile(mode='w+b')
-    try:
-        sys.stdout.flush()
-        sys.stderr.flush()
-        os.dup2(tmp.fileno(), stdout_fd)
-        os.dup2(tmp.fileno(), stderr_fd)
-        yield
+        with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(captured):
+            yield
     finally:
-        sys.stdout.flush()
-        sys.stderr.flush()
-        os.dup2(saved_stdout_fd, stdout_fd)
-        os.dup2(saved_stderr_fd, stderr_fd)
-        os.close(saved_stdout_fd)
-        os.close(saved_stderr_fd)
-        tmp.seek(0)
-        text = tmp.read().decode('utf-8', errors='replace')
-        tmp.close()
+        text = captured.getvalue()
         if text:
             logging.getLogger(logger_name).debug(text)
 
@@ -447,12 +433,12 @@ def _call_generate_from_file(pdf_path, xml_bytes, output_path):
     und outfile/output_pdf_file). Ermittelt die tatsächlich vorhandenen
     Parameter per Introspektion und ruft die Funktion entsprechend auf.
 
-    factur-x gibt ausführliche Meldungen teils per print() statt über das
-    logging-Modul aus - ein Logging-Filter allein greift dann nicht. Daher
-    wird stdout/stderr während des Aufrufs abgefangen und ausschließlich in
-    die Log-Datei geschrieben (nie auf den Bildschirm). Bei einem Fehler
-    landet die abgefangene Ausgabe trotzdem im Log, damit die eigentliche
-    Fehlerursache von factur-x nachvollziehbar bleibt."""
+    factur-x gibt ausführliche Meldungen teils über eigene Logger, teils per
+    print() aus - Logger werden vor dem Aufruf stummgeschaltet
+    (_silence_facturx_loggers), print()-Ausgaben werden abgefangen
+    (_suppress_stdout_stderr_to_log). Beides landet ausschließlich in der
+    Log-Datei, nie auf dem Bildschirm; im Fehlerfall bleibt die
+    factur-x-Diagnose dort trotzdem nachvollziehbar."""
 
     sig = inspect.signature(generate_from_file)
     param_names = list(sig.parameters.keys())
@@ -471,6 +457,7 @@ def _call_generate_from_file(pdf_path, xml_bytes, output_path):
     if output_param:
         kwargs[output_param] = output_path
 
+    _silence_facturx_loggers()
     with _suppress_stdout_stderr_to_log():
         result = generate_from_file(pdf_path, xml_bytes, **kwargs)
 
