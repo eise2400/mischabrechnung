@@ -1,5 +1,12 @@
 # Rechnungsversand für Mischabrechnung
-VERSION = "1.3.3"
+VERSION = "1.3.4"
+# Version 1.3.4 vom 02.08.2026
+# - INFO-Ausgaben von factur-x wurden trotz Logging-Filter weiter auf dem
+#   Bildschirm angezeigt, da factur-x offenbar per print() statt über das
+#   logging-Modul ausgibt. stdout/stderr werden jetzt während des
+#   generate_from_file()-Aufrufs abgefangen und nur in die Log-Datei
+#   geschrieben - auch im Fehlerfall, damit die factur-x-Diagnose dort
+#   nachvollziehbar bleibt.
 # Version 1.3.3 vom 02.08.2026
 # - Zugangsdaten, Firmendaten und Schalter (BCC, EMAIL_senden, ZUGFERD_AKTIV,
 #   ...) in eigene config.py ausgelagert (siehe config.example.py); config.py
@@ -35,6 +42,8 @@ import smtplib
 import xml.etree.ElementTree as ET
 import re
 import inspect
+import io
+import contextlib
 from datetime import datetime
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
@@ -374,7 +383,14 @@ def _call_generate_from_file(pdf_path, xml_bytes, output_path):
     Parameternamen der installierten factur-x-Version vorauszusetzen (diese
     haben sich zwischen Versionen bereits geändert, z.B. pdf_file/pdf_invoice
     und outfile/output_pdf_file). Ermittelt die tatsächlich vorhandenen
-    Parameter per Introspektion und ruft die Funktion entsprechend auf."""
+    Parameter per Introspektion und ruft die Funktion entsprechend auf.
+
+    factur-x gibt ausführliche Meldungen teils per print() statt über das
+    logging-Modul aus - ein Logging-Filter allein greift dann nicht. Daher
+    wird stdout/stderr während des Aufrufs abgefangen und ausschließlich in
+    die Log-Datei geschrieben (nie auf den Bildschirm). Bei einem Fehler
+    landet die abgefangene Ausgabe trotzdem im Log, damit die eigentliche
+    Fehlerursache von factur-x nachvollziehbar bleibt."""
 
     sig = inspect.signature(generate_from_file)
     param_names = list(sig.parameters.keys())
@@ -390,10 +406,19 @@ def _call_generate_from_file(pdf_path, xml_bytes, output_path):
         if name in param_names:
             output_param = name
             break
-
     if output_param:
         kwargs[output_param] = output_path
-        generate_from_file(pdf_path, xml_bytes, **kwargs)
+
+    captured = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(captured):
+            result = generate_from_file(pdf_path, xml_bytes, **kwargs)
+    finally:
+        captured_text = captured.getvalue()
+        if captured_text:
+            logging.getLogger('facturx').debug(captured_text)
+
+    if output_param:
         if not os.path.exists(output_path):
             raise RuntimeError(
                 f"generate_from_file() hat trotz Parameter '{output_param}' keine "
@@ -403,7 +428,6 @@ def _call_generate_from_file(pdf_path, xml_bytes, output_path):
 
     # Manche Versionen schreiben nicht direkt in eine Datei, sondern geben
     # die fertige PDF als bytes zurück.
-    result = generate_from_file(pdf_path, xml_bytes, **kwargs)
     if isinstance(result, (bytes, bytearray)):
         with open(output_path, 'wb') as f:
             f.write(result)
