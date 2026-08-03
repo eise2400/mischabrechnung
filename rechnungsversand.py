@@ -1,5 +1,14 @@
 # Rechnungsversand für Mischabrechnung
-VERSION = "1.3.6"
+VERSION = "1.3.7"
+# Version 1.3.7 vom 02.08.2026
+# - _silence_facturx_loggers() setzte bisher das Log-Level der facturx-
+#   Logger auf WARNING, wodurch deren INFO-Meldungen (auch bei eigenem,
+#   früh gebundenem Handler) komplett verloren gingen statt in die
+#   Log-Datei zu wandern. Stattdessen werden jetzt die eigenen Handler
+#   dieser Logger entfernt (der "Listener", der direkt auf den Bildschirm
+#   schreibt) - Meldungen laufen danach ausschließlich über unsere eigene
+#   Root-Logger-Konfiguration und landen weiterhin vollständig in
+#   logdatei.log, erscheinen aber nie mehr direkt auf dem Bildschirm.
 # Version 1.3.6 vom 02.08.2026
 # - Die in 1.3.5 eingeführte Dateideskriptor-Umleitung (os.dup2) führte unter
 #   Windows zu "[WinError 6] Das Handle ist ungültig" und blockierte die
@@ -394,17 +403,23 @@ def build_zugferd_xml(root, rechnung_id):
 
 
 def _silence_facturx_loggers():
-    """Setzt alle bereits bekannten Logger mit Namenspräfix 'facturx' auf
-    WARNING, damit deren INFO-Meldungen erst gar nicht erzeugt werden - das
-    wirkt an der Quelle (Logger-Ebene), unabhängig davon, welche Handler
-    diese Logger besitzen (z.B. ein StreamHandler, der schon beim Import
-    eine feste Referenz auf den echten stdout/stderr-Stream gebunden hat -
-    dagegen hilft ein reiner Handler-Filter oder contextlib.redirect_stdout
-    allein nicht). Wird vor jedem generate_from_file()-Aufruf erneut
+    """Entfernt alle eigenen Handler von Loggern mit Namenspräfix 'facturx'
+    (z.B. einen StreamHandler, der schon beim Import eine feste Referenz auf
+    den echten stdout/stderr-Stream gebunden hat - dagegen hilft ein reiner
+    Handler-Filter oder contextlib.redirect_stdout allein nicht). Die
+    Meldungen laufen danach ausschließlich über unsere eigene
+    Root-Logger-Konfiguration (Datei-Handler + gefilterter Konsolen-Handler)
+    - landen also weiterhin vollständig in der Log-Datei, aber nie mehr über
+    einen eigenen "Listener" von factur-x direkt auf dem Bildschirm. Das
+    Level wird bewusst nicht eingeschränkt (NOTSET), damit keine Meldungen
+    verloren gehen. Wird vor jedem generate_from_file()-Aufruf erneut
     ausgeführt, da factur-x manche Logger erst beim ersten Gebrauch anlegt."""
     for name, logger in list(logging.root.manager.loggerDict.items()):
         if isinstance(logger, logging.Logger) and name.startswith('facturx'):
-            logger.setLevel(logging.WARNING)
+            for handler in list(logger.handlers):
+                logger.removeHandler(handler)
+            logger.propagate = True
+            logger.setLevel(logging.NOTSET)
 
 
 @contextlib.contextmanager
