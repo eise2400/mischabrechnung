@@ -60,6 +60,14 @@ SELLER_IBAN = "DE00000000000000000000"
 SELLER_BIC = "XXXXXXXXXXX"
 SELLER_BANK_NAME = "Musterbank"
 
+# Zusätzliche Firmendaten nur für den Briefkopf des Dieselstatistik-PDFs
+# (dieselstatistik.py) - bilden den Briefkopf der echten Rechnungsvorlage
+# nach (siehe assets/).
+SELLER_NAME_TITLE = "Musterfirma GmbH"      # große Zeile im Briefkopf
+SELLER_NAME_SUBTITLE = ""                   # kleinere Zeile darunter, falls vorhanden
+SELLER_MOBILE = ""
+SELLER_KFZ = ""                             # z.B. amtliches Kennzeichen, falls im Briefkopf gewünscht
+
 DEFAULT_COUNTRY = "DE"   # Access liefert kein Länderfeld für den Kunden
 CURRENCY_CODE = "EUR"
 
@@ -102,3 +110,8 @@ DIESEL_CSV_PATH = "C:\\Mischabrechnung\\Dieselstatistik\\dieselverbrauch.csv"
 # Jahres), siehe diesel_backfill.py. Wird nur gelesen - nichts wird dort
 # verändert oder gelöscht.
 DIESEL_BACKFILL_DIR = "C:\\Mischabrechnung\\Dieselstatistik\\Nacherfassung"
+
+# Verzeichnis, in dem dieselstatistik.py die erzeugten PDFs je Jahr ablegt
+# (Unterordner je Jahr), unabhängig vom E-Mail-Versand.
+DIESEL_STATEMENT_DIR = "C:\\Mischabrechnung\\Dieselstatistik\\Versendet"
+

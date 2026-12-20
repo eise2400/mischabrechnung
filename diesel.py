@@ -13,7 +13,8 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 DIESEL_CSV_FIELDS = [
     'rechnung_id', 'kunde_id', 'vorname', 'nachname', 'geschlecht',
-    'anrededu', 'email', 'lieferdatum', 'rechnungsdatum', 'bezeichnung',
+    'anrededu', 'email', 'adresse', 'postleitzahl', 'ort',
+    'lieferdatum', 'rechnungsdatum', 'bezeichnung',
     'menge', 'mengeneinheit', 'diesel_faktor', 'diesel_liter',
 ]
 
@@ -56,6 +57,9 @@ def extract_diesel_rows(root, rechnung_id):
     nachname = _find_text(kopf, 'Rechnung_Nachname')
     geschlecht = _find_text(kopf, 'Kunde_Geschlecht', 'Firma')
     anrededu = _find_text(kopf, 'Kunde_AnredeDu', '0')
+    adresse = _find_text(kopf, 'Rechnung_Adresse')
+    postleitzahl = _find_text(kopf, 'Rechnung_Postleitzahl')
+    ort = _find_text(kopf, 'Rechnung_Ort')
     rechnungsdatum = _find_text(kopf, 'Rechnung_Rechnungsdatum')
     email_element = root.find('.//Versand/E-Mail')
     email = email_element.text if email_element is not None and email_element.text else ''
@@ -90,6 +94,9 @@ def extract_diesel_rows(root, rechnung_id):
             'geschlecht': geschlecht,
             'anrededu': anrededu,
             'email': email,
+            'adresse': adresse,
+            'postleitzahl': postleitzahl,
+            'ort': ort,
             'lieferdatum': lieferdatum,
             'rechnungsdatum': rechnungsdatum,
             'bezeichnung': bezeichnung,

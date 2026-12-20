@@ -98,9 +98,10 @@ Meldungen des Skripts selbst).
 
 Bei jeder erfolgreich verarbeiteten Rechnung werden Positionen mit
 `Auftragsposition_Dieselverbrauch` automatisch in die CSV-Protokolldatei
-`DIESEL_CSV_PATH` (siehe `config.py`) eingetragen - das ist die Grundlage
-für eine spätere jährliche Statistik samt PDF-Versand je Kunde (noch nicht
-umgesetzt, nur die Datenerfassung).
+`DIESEL_CSV_PATH` (siehe `config.py`) eingetragen. Wichtig:
+`Auftragsposition_Dieselverbrauch` ist ein **Faktor** (Liter je
+Mengeneinheit der Position), kein Absolutwert - der tatsächliche
+Dieselverbrauch ist `Menge * Faktor` (wird so in der CSV gespeichert).
 
 **Nacherfassung bereits verarbeiteter Rechnungen** (z.B. alle Rechnungen
 eines Jahres, falls diese Erfassung erst nachträglich eingeführt wurde):
@@ -114,6 +115,32 @@ Das Skript liest nur die XML-Dateien dort, verändert/löscht nichts, und
 überspringt Rechnung-IDs, die schon in der CSV stehen (keine
 Doppelzählung bei mehrfachem Ausführen oder Überschneidung mit der
 laufenden Erfassung).
+
+**Jährliche Auswertung und Versand** (`dieselstatistik.py`): Summiert den
+Dieselverbrauch je Kunde für ein Jahr und erzeugt je Kunde ein PDF, versendet
+per E-Mail:
+```
+python dieselstatistik.py [JAHR]
+```
+Ohne Jahresangabe wird das Vorjahr verwendet. Kunden ohne hinterlegte
+E-Mail-Adresse werden übersprungen (PDF wird trotzdem erzeugt und unter
+`DIESEL_STATEMENT_DIR/<Jahr>/` abgelegt) und am Ende protokolliert - es
+geht also nichts unbemerkt unter, es wird nur nicht automatisch per Post
+verschickt.
+
+Das PDF übernimmt Briefkopf und Fußzeile optisch exakt von der echten
+Rechnungsvorlage (Logo, Firmenblock, Kontaktdaten, Steuernummer/
+Bankverbindung) - inklusive der Original-Schriftart (`assets/*.ttf`,
+aus einer echten Rechnung extrahiert) und des Original-Logos
+(`assets/logo.png`). Es wird dabei **kein** echtes Rechnungs-PDF als
+Hintergrund wiederverwendet (das würde fremde Kundendaten unsichtbar, aber
+weiterhin textextrahierbar im PDF hinterlassen) - der komplette Briefkopf
+wird aus Logo + exakt vermessenen Textpositionen neu zusammengesetzt.
+Neue Firmendaten dafür in `config.py`: `SELLER_NAME_TITLE`,
+`SELLER_NAME_SUBTITLE`, `SELLER_MOBILE`, `SELLER_KFZ`.
+
+Ist eine Rechnung lang (viele Lieferungen im Jahr), wird das PDF automatisch
+mehrseitig, jede Seite mit vollständigem Briefkopf/Fußzeile.
 
 ## Test
 
