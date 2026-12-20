@@ -94,11 +94,35 @@ INFO-Meldungen der `factur-x`-Bibliothek landen nur in `logdatei.log`, nicht
 auf dem Bildschirm (dort erscheinen nur Warnungen/Fehler sowie die
 Meldungen des Skripts selbst).
 
+## Dieselverbrauchs-Statistik (jährlich je Kunde)
+
+Bei jeder erfolgreich verarbeiteten Rechnung werden Positionen mit
+`Auftragsposition_Dieselverbrauch` automatisch in die CSV-Protokolldatei
+`DIESEL_CSV_PATH` (siehe `config.py`) eingetragen - das ist die Grundlage
+für eine spätere jährliche Statistik samt PDF-Versand je Kunde (noch nicht
+umgesetzt, nur die Datenerfassung).
+
+**Nacherfassung bereits verarbeiteter Rechnungen** (z.B. alle Rechnungen
+eines Jahres, falls diese Erfassung erst nachträglich eingeführt wurde):
+Access kann die betreffenden Rechnungen erneut als XML (PDF wird dafür
+nicht benötigt) in das Verzeichnis `DIESEL_BACKFILL_DIR` exportieren.
+Anschließend:
+```
+python diesel_backfill.py
+```
+Das Skript liest nur die XML-Dateien dort, verändert/löscht nichts, und
+überspringt Rechnung-IDs, die schon in der CSV stehen (keine
+Doppelzählung bei mehrfachem Ausführen oder Überschneidung mit der
+laufenden Erfassung).
+
 ## Test
 
 `build_zugferd_xml()` wurde gegen reale Access-Datensätze geprüft
 (einfache und mehrzeilige Rechnungen, 7 % und 19 % USt., SEPA-Lastschrift):
 Die berechnete Bruttosumme stimmt jeweils exakt mit `Rechnung_Bruttosumme`
 aus Access überein. Ebenso getestet: Verhalten bei fehlgeschlagener
-ZUGFeRD-Erzeugung (Quelldateien bleiben liegen) und Konsolen-Filterung der
-factur-x-Log-Meldungen.
+ZUGFeRD-Erzeugung (Quelldateien bleiben liegen), Konsolen-Filterung der
+factur-x-Log-Meldungen, End-to-End-Lauf gegen die echte factur-x-Bibliothek
+(Version 7.10) inkl. Rücklesen der eingebetteten XML aus dem erzeugten PDF,
+sowie die Dieselverbrauchs-Erfassung (laufend und per Nacherfassung,
+inklusive Duplikatsvermeidung).

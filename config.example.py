@@ -89,3 +89,16 @@ USTTYP_ZERO_RATE_CATEGORY_MAP = {
     '0': 'Z',   # 0%, aber steuerbar
 }
 USTTYP_ZERO_RATE_DEFAULT = 'E'
+
+# --- Dieselverbrauchs-Statistik ------------------------------------------
+
+# CSV-Protokoll, in das bei jeder erfolgreich verarbeiteten Rechnung
+# automatisch die Dieselverbrauchs-Angaben eingetragen werden - Grundlage
+# für die jährliche Dieselstatistik je Kunde (siehe dieselstatistik.py).
+DIESEL_CSV_PATH = "C:\\Mischabrechnung\\Dieselstatistik\\dieselverbrauch.csv"
+
+# Verzeichnis für die einmalige Nacherfassung bereits verarbeiteter
+# Rechnungen (z.B. ein erneuter Access-Export aller Rechnungen eines
+# Jahres), siehe diesel_backfill.py. Wird nur gelesen - nichts wird dort
+# verändert oder gelöscht.
+DIESEL_BACKFILL_DIR = "C:\\Mischabrechnung\\Dieselstatistik\\Nacherfassung"

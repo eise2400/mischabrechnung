@@ -1,5 +1,12 @@
 # Rechnungsversand für Mischabrechnung
-VERSION = "1.3.7"
+VERSION = "1.4.0"
+# Version 1.4.0 vom 20.12.2026
+# - Grundlage für die jährliche Dieselverbrauchs-Statistik je Kunde: bei
+#   jeder erfolgreich verarbeiteten Rechnung werden Dieselverbrauchs-
+#   Angaben aus den Positionen zusätzlich in eine CSV-Protokolldatei
+#   (DIESEL_CSV_PATH) geschrieben. Siehe diesel.py (Extraktion/Protokoll)
+#   und diesel_backfill.py (einmalige Nacherfassung bereits verarbeiteter
+#   Rechnungen, z.B. bei einem erneuten Access-Export eines ganzen Jahres).
 # Version 1.3.7 vom 02.08.2026
 # - _silence_facturx_loggers() setzte bisher das Log-Level der facturx-
 #   Logger auf WARNING, wodurch deren INFO-Meldungen (auch bei eigenem,
@@ -80,6 +87,8 @@ import mimetypes
 import random
 
 from facturx import generate_from_file
+
+from diesel import extract_diesel_rows, append_diesel_rows
 
 # Zugangsdaten, Firmendaten und Schalter stehen in config.py (siehe
 # config.example.py als Vorlage) - diese Datei wird bewusst NICHT versioniert
@@ -666,6 +675,13 @@ def parse_xml(xml_file):
             datum = datum.text
         jahr = datum[-4:]
 
+        # Dieselverbrauch aus den Positionen erfassen (für die jährliche
+        # Dieselstatistik je Kunde) - vor der späteren Wiederverwendung der
+        # Variable "root" im E-Mail-Zweig, und wird erst ganz am Ende dieser
+        # Funktion (nach erfolgreichem Abschluss) tatsächlich in die
+        # CSV-Datei geschrieben.
+        diesel_rows = extract_diesel_rows(root, rechnungnr_element.text)
+
         anrededu = root.find('.//Kopf/Kunde_AnredeDu')
         if anrededu is None:
             anrededu = False
@@ -744,6 +760,9 @@ def parse_xml(xml_file):
             move_file_with_unique_name(pdf_file_path, DRUCK_DIR, kundennummer + '_' + jahr + '_')
             os.remove(xml_file_path)
             logging.debug(f"XML-Datei {xml_file_path} gelöscht.")
+
+        if diesel_rows:
+            append_diesel_rows(diesel_rows, DIESEL_CSV_PATH)
 
         iAccess += 1
 
