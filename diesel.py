@@ -9,11 +9,12 @@
 import os
 import csv
 import logging
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 DIESEL_CSV_FIELDS = [
     'rechnung_id', 'kunde_id', 'vorname', 'nachname', 'geschlecht',
-    'anrededu', 'email', 'lieferdatum', 'rechnungsdatum', 'diesel_liter',
+    'anrededu', 'email', 'lieferdatum', 'rechnungsdatum', 'bezeichnung',
+    'menge', 'mengeneinheit', 'diesel_faktor', 'diesel_liter',
 ]
 
 
@@ -41,7 +42,11 @@ def extract_diesel_rows(root, rechnung_id):
     einzelne Zeile je Rechnung (der Dieselverbrauch wird bisher nur bei der
     Anfahrt/dem Mahl-und-Mischdienst-Termin angegeben, nicht je Artikel),
     kann aber bei Bedarf auch mehrere Positionen mit Dieselverbrauch
-    innerhalb derselben Rechnung liefern."""
+    innerhalb derselben Rechnung liefern.
+
+    Wichtig: Auftragsposition_Dieselverbrauch ist KEIN Absolutwert, sondern
+    ein Faktor in Litern je Mengeneinheit der Position. Der tatsächliche
+    Dieselverbrauch der Position ist Menge * Faktor."""
     kopf = root.find('.//Kopf')
     if kopf is None:
         return []
@@ -57,15 +62,26 @@ def extract_diesel_rows(root, rechnung_id):
 
     rows = []
     for pos in root.findall('.//Position'):
-        diesel_text = _find_text(pos, 'Auftragsposition_Dieselverbrauch')
-        if not diesel_text:
+        faktor_text = _find_text(pos, 'Auftragsposition_Dieselverbrauch')
+        if not faktor_text:
             continue
-        diesel = parse_de_decimal(diesel_text)
-        if diesel is None:
-            logging.warning(f"...ungueltiger Dieselverbrauch-Wert '{diesel_text}' in "
+        faktor = parse_de_decimal(faktor_text)
+        if faktor is None:
+            logging.warning(f"...ungueltiger Dieselverbrauch-Faktor '{faktor_text}' in "
                              f"Rechnung {rechnung_id}, wird ignoriert.")
             continue
+
+        menge_text = _find_text(pos, 'Auftragsposition_Menge')
+        menge = parse_de_decimal(menge_text)
+        if menge is None:
+            logging.warning(f"...ungueltige Menge '{menge_text}' in Rechnung "
+                             f"{rechnung_id}, Dieselverbrauch wird ignoriert.")
+            continue
+
+        diesel_liter = (menge * faktor).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
         lieferdatum = _find_text(pos, 'Auftrag_Lieferdatum', rechnungsdatum)
+        bezeichnung = _find_text(pos, 'Auftragsposition_Bezeichnung')
+        mengeneinheit = _find_text(pos, 'Auftragsposition_Mengeneinheit')
         rows.append({
             'rechnung_id': rechnung_id,
             'kunde_id': kunde_id,
@@ -76,7 +92,11 @@ def extract_diesel_rows(root, rechnung_id):
             'email': email,
             'lieferdatum': lieferdatum,
             'rechnungsdatum': rechnungsdatum,
-            'diesel_liter': str(diesel),
+            'bezeichnung': bezeichnung,
+            'menge': str(menge),
+            'mengeneinheit': mengeneinheit,
+            'diesel_faktor': str(faktor),
+            'diesel_liter': str(diesel_liter),
         })
     return rows
 

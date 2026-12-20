@@ -1,5 +1,10 @@
 # Rechnungsversand für Mischabrechnung
-VERSION = "1.4.0"
+VERSION = "1.4.1"
+# Version 1.4.1 vom 20.12.2026
+# - Korrektur: Auftragsposition_Dieselverbrauch ist ein Faktor (Liter je
+#   Mengeneinheit), kein Absolutwert. diesel.py berechnet den tatsächlichen
+#   Verbrauch jetzt als Menge * Faktor (vorher wurde faelschlich der
+#   Faktor selbst als Literwert erfasst, i.d.R. deutlich zu niedrig).
 # Version 1.4.0 vom 20.12.2026
 # - Grundlage für die jährliche Dieselverbrauchs-Statistik je Kunde: bei
 #   jeder erfolgreich verarbeiteten Rechnung werden Dieselverbrauchs-
