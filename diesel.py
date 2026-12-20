@@ -14,7 +14,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 DIESEL_CSV_FIELDS = [
     'rechnung_id', 'kunde_id', 'vorname', 'nachname', 'geschlecht',
     'anrededu', 'email', 'adresse', 'postleitzahl', 'ort',
-    'lieferdatum', 'rechnungsdatum', 'bezeichnung',
+    'lieferschein', 'lieferdatum', 'rechnungsdatum', 'bezeichnung',
     'menge', 'mengeneinheit', 'diesel_faktor', 'diesel_liter',
 ]
 
@@ -84,6 +84,7 @@ def extract_diesel_rows(root, rechnung_id):
 
         diesel_liter = (menge * faktor).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
         lieferdatum = _find_text(pos, 'Auftrag_Lieferdatum', rechnungsdatum)
+        lieferschein = _find_text(pos, 'Auftrag_LieferscheinNr')
         bezeichnung = _find_text(pos, 'Auftragsposition_Bezeichnung')
         mengeneinheit = _find_text(pos, 'Auftragsposition_Mengeneinheit')
         rows.append({
@@ -97,6 +98,7 @@ def extract_diesel_rows(root, rechnung_id):
             'adresse': adresse,
             'postleitzahl': postleitzahl,
             'ort': ort,
+            'lieferschein': lieferschein,
             'lieferdatum': lieferdatum,
             'rechnungsdatum': rechnungsdatum,
             'bezeichnung': bezeichnung,

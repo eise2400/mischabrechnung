@@ -67,6 +67,14 @@ TABLE_HEADER_DIVIDER_Y = 480.4
 FOOTER_DIVIDER_Y = 82.1
 DIVIDER_X0, DIVIDER_X1 = 42.6, 567.0
 
+# Spalten der Lieferungstabelle (x-Koordinaten)
+COL_RECHNUNG_X = 50
+COL_LIEFERSCHEIN_X = 118
+COL_DATUM_X = 186
+COL_BEZEICHNUNG_X = 250
+COL_MENGE_X = 390
+COL_DIESEL_X = 567  # rechtsbündig
+
 ROW_HEIGHT = 18.5
 FIRST_ROW_Y = 467.0
 MIN_ROW_Y = 110.0  # unterhalb dieser Höhe beginnt eine neue Seite (Platz für Gesamt-Zeile bleibt)
@@ -168,11 +176,13 @@ def draw_title_row(c, jahr, kunde_id):
 
 def draw_table_header(c):
     y = 490
-    c.setFont(FONT_DEMIBOLD, 10.06)
-    c.drawString(56.5, y, "Datum")
-    c.drawString(150, y, "Bezeichnung")
-    c.drawString(350, y, "Menge")
-    c.drawRightString(567, y, "Diesel (Liter)")
+    c.setFont(FONT_DEMIBOLD, 9.5)
+    c.drawString(COL_RECHNUNG_X, y, "Rechnung-Nr.")
+    c.drawString(COL_LIEFERSCHEIN_X, y, "Lieferschein")
+    c.drawString(COL_DATUM_X, y, "Datum")
+    c.drawString(COL_BEZEICHNUNG_X, y, "Bezeichnung")
+    c.drawString(COL_MENGE_X, y, "Menge")
+    c.drawRightString(COL_DIESEL_X, y, "Diesel (l)")
     c.line(45.4, TABLE_HEADER_DIVIDER_Y, DIVIDER_X1, TABLE_HEADER_DIVIDER_Y)
 
 
@@ -211,10 +221,12 @@ def build_statement_pdf(output_path, kunde_id, name, adresse, postleitzahl, ort,
             c.setFont(FONT_LIGHT, 10.04)
 
         menge_text = f"{row['menge']} {row['mengeneinheit']}".strip()
-        c.drawString(56.5, y, row['lieferdatum'])
-        c.drawString(150, y, row['bezeichnung'])
-        c.drawString(350, y, menge_text)
-        c.drawRightString(567, y, format_de(Decimal(row['diesel_liter'])))
+        c.drawString(COL_RECHNUNG_X, y, row['rechnung_id'])
+        c.drawString(COL_LIEFERSCHEIN_X, y, row.get('lieferschein', ''))
+        c.drawString(COL_DATUM_X, y, row['lieferdatum'])
+        c.drawString(COL_BEZEICHNUNG_X, y, row['bezeichnung'])
+        c.drawString(COL_MENGE_X, y, menge_text)
+        c.drawRightString(COL_DIESEL_X, y, format_de(Decimal(row['diesel_liter'])))
         y -= ROW_HEIGHT
 
     y -= 6
