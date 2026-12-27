@@ -1,5 +1,13 @@
 # Rechnungsversand für Mischabrechnung
-VERSION = "1.4.1"
+VERSION = "1.4.2"
+# Version 1.4.2 vom 27.12.2026
+# - BR-CO-26 behoben: ohne USt-IdNr./Handelsregisternummer (z.B.
+#   Einzelunternehmer mit nur einer Steuernummer) fehlte eine für die
+#   automatische Lieferantenerkennung nötige Verkäufer-Kennung. Die
+#   Steuernummer (BT-32, schemeID "FC") erfüllt BR-CO-26 NICHT - jetzt
+#   wird zusätzlich eine generische Verkäufer-Kennung (BT-29,
+#   SellerTradeParty/ID) gesetzt (USt-IdNr. falls vorhanden, sonst
+#   Steuernummer).
 # Version 1.4.1 vom 20.12.2026
 # - Korrektur: Auftragsposition_Dieselverbrauch ist ein Faktor (Liter je
 #   Mengeneinheit), kein Absolutwert. diesel.py berechnet den tatsächlichen
@@ -338,6 +346,19 @@ def build_zugferd_xml(root, rechnung_id):
 
     agreement = ET.SubElement(transaction, ram('ApplicableHeaderTradeAgreement'))
     seller = ET.SubElement(agreement, ram('SellerTradeParty'))
+    # BR-CO-26: Für die automatische Lieferantenerkennung muss eine
+    # Verkäufer-Kennung (BT-29), eine Handelsregisternummer (BT-30) oder
+    # eine USt-IdNr. (BT-31) vorhanden sein. Die Steuernummer (BT-32,
+    # SpecifiedTaxRegistration schemeID "FC" weiter unten) zählt dafür
+    # NICHT - ohne USt-IdNr./Handelsregisternummer (z.B. Einzelunternehmer)
+    # wird hier zusätzlich eine generische Verkäufer-Kennung (BT-29)
+    # gesetzt, damit die Regel in jedem Fall erfüllt ist.
+    seller_kennung = SELLER_VAT_ID or SELLER_TAX_NUMBER
+    if seller_kennung:
+        ET.SubElement(seller, ram('ID')).text = seller_kennung
+    else:
+        logging.warning("...weder SELLER_VAT_ID noch SELLER_TAX_NUMBER gesetzt - "
+                         "ZUGFeRD-Regel BR-CO-26 wird vermutlich verletzt.")
     ET.SubElement(seller, ram('Name')).text = SELLER_NAME
     seller_addr = ET.SubElement(seller, ram('PostalTradeAddress'))
     ET.SubElement(seller_addr, ram('PostcodeCode')).text = SELLER_POSTCODE
