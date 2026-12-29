@@ -1,5 +1,10 @@
 # Rechnungsversand für Mischabrechnung
-VERSION = "1.5.0"
+VERSION = "1.5.1"
+# Version 1.5.1 vom 29.12.2026
+# - SELLER_VAT_ID und SELLER_TAX_NUMBER werden jetzt beide ausgegeben,
+#   falls beide gesetzt sind (vorher nur die USt-IdNr., Steuernummer
+#   wurde dann unterdrückt). USt-IdNr. erfüllt BR-CO-26 direkt über BT-31,
+#   zusätzlich weiterhin über die generische Verkäufer-Kennung (BT-29).
 # Version 1.5.0 vom 29.12.2026
 # - Dieselverbrauchs-Erfassung (diesel.py/diesel_backfill.py/CSV-Protokoll,
 #   eingeführt in 1.4.0) wieder entfernt: Die jährliche Dieselstatistik
@@ -375,7 +380,7 @@ def build_zugferd_xml(root, rechnung_id):
         tax_id = ET.SubElement(tax_reg, ram('ID'))
         tax_id.set('schemeID', 'VA')
         tax_id.text = SELLER_VAT_ID
-    elif SELLER_TAX_NUMBER:
+    if SELLER_TAX_NUMBER:
         tax_reg = ET.SubElement(seller, ram('SpecifiedTaxRegistration'))
         tax_id = ET.SubElement(tax_reg, ram('ID'))
         tax_id.set('schemeID', 'FC')
