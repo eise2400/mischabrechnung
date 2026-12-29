@@ -1,5 +1,12 @@
 # Rechnungsversand für Mischabrechnung
-VERSION = "1.4.2"
+VERSION = "1.5.0"
+# Version 1.5.0 vom 29.12.2026
+# - Dieselverbrauchs-Erfassung (diesel.py/diesel_backfill.py/CSV-Protokoll,
+#   eingeführt in 1.4.0) wieder entfernt: Die jährliche Dieselstatistik
+#   wird jetzt direkt aus einem bestehenden Access-Bericht erzeugt und
+#   per separatem Skript (siehe dieselstatistik.py) aufgeteilt und
+#   versendet - Access bleibt alleinige Quelle der Wahrheit für diese
+#   Statistik, keine parallele CSV-Erfassung mehr nötig.
 # Version 1.4.2 vom 27.12.2026
 # - BR-CO-26 behoben: ohne USt-IdNr./Handelsregisternummer (z.B.
 #   Einzelunternehmer mit nur einer Steuernummer) fehlte eine für die
@@ -100,8 +107,6 @@ import mimetypes
 import random
 
 from facturx import generate_from_file
-
-from diesel import extract_diesel_rows, append_diesel_rows
 
 # Zugangsdaten, Firmendaten und Schalter stehen in config.py (siehe
 # config.example.py als Vorlage) - diese Datei wird bewusst NICHT versioniert
@@ -701,13 +706,6 @@ def parse_xml(xml_file):
             datum = datum.text
         jahr = datum[-4:]
 
-        # Dieselverbrauch aus den Positionen erfassen (für die jährliche
-        # Dieselstatistik je Kunde) - vor der späteren Wiederverwendung der
-        # Variable "root" im E-Mail-Zweig, und wird erst ganz am Ende dieser
-        # Funktion (nach erfolgreichem Abschluss) tatsächlich in die
-        # CSV-Datei geschrieben.
-        diesel_rows = extract_diesel_rows(root, rechnungnr_element.text)
-
         anrededu = root.find('.//Kopf/Kunde_AnredeDu')
         if anrededu is None:
             anrededu = False
@@ -786,9 +784,6 @@ def parse_xml(xml_file):
             move_file_with_unique_name(pdf_file_path, DRUCK_DIR, kundennummer + '_' + jahr + '_')
             os.remove(xml_file_path)
             logging.debug(f"XML-Datei {xml_file_path} gelöscht.")
-
-        if diesel_rows:
-            append_diesel_rows(diesel_rows, DIESEL_CSV_PATH)
 
         iAccess += 1
 

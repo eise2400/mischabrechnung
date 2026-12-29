@@ -1,3 +1,2 @@
 pypdf
 factur-x
-reportlab

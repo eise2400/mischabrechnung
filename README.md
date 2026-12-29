@@ -96,51 +96,50 @@ Meldungen des Skripts selbst).
 
 ## Dieselverbrauchs-Statistik (jährlich je Kunde)
 
-Bei jeder erfolgreich verarbeiteten Rechnung werden Positionen mit
-`Auftragsposition_Dieselverbrauch` automatisch in die CSV-Protokolldatei
-`DIESEL_CSV_PATH` (siehe `config.py`) eingetragen. Wichtig:
-`Auftragsposition_Dieselverbrauch` ist ein **Faktor** (Liter je
-Mengeneinheit der Position), kein Absolutwert - der tatsächliche
-Dieselverbrauch ist `Menge * Faktor` (wird so in der CSV gespeichert).
+Die Statistik selbst kommt direkt aus einem bestehenden **Access-Bericht**
+(gruppiert je Kunde) - Access bleibt alleinige Quelle der Wahrheit dafür,
+keine separate Datenerfassung in diesem Projekt nötig.
 
-**Nacherfassung bereits verarbeiteter Rechnungen** (z.B. alle Rechnungen
-eines Jahres, falls diese Erfassung erst nachträglich eingeführt wurde):
-Access kann die betreffenden Rechnungen erneut als XML (PDF wird dafür
-nicht benötigt) in das Verzeichnis `DIESEL_BACKFILL_DIR` exportieren.
-Anschließend:
-```
-python diesel_backfill.py
-```
-Das Skript liest nur die XML-Dateien dort, verändert/löscht nichts, und
-überspringt Rechnung-IDs, die schon in der CSV stehen (keine
-Doppelzählung bei mehrfachem Ausführen oder Überschneidung mit der
-laufenden Erfassung).
+**Ablauf:**
+1. In Access wird der vorhandene Dieselstatistik-Bericht für alle Kunden
+   als eine einzelne PDF-Datei gespeichert/exportiert
+   (`DIESEL_REPORT_PDF`, siehe `config.py`).
+2. Im Kopfbereich jedes Kunden-Abschnitts muss ein Textfeld mit **weißer
+   Schriftfarbe** (unsichtbar beim Lesen, aber im PDF-Text enthalten)
+   folgenden Inhalt haben:
+   ```
+   ="<Dokumentart>Dieselstatistik</Dokumentart>" &
+   "<Kunde_ID>" & [Kunde_ID] & "</Kunde_ID>" &
+   "<Kunde_Vorname>" & [Kunde_Vorname] & "</Kunde_Vorname>" &
+   "<Kunde_Nachname>" & [Kunde_Nachname] & "</Kunde_Nachname>" &
+   "<Kunde_Geschlecht>" & [Kunde_Geschlecht] & "</Kunde_Geschlecht>" &
+   "<Kunde_AnredeDu>" & [Kunde_AnredeDu] & "</Kunde_AnredeDu>" &
+   "<Kunde_EmailAdresse>" & [Kunde_EmailAdresse] & "</Kunde_EmailAdresse>"
+   ```
+   (Feldnamen in eckigen Klammern an die tatsächlichen Access-Feldnamen
+   anpassen.) Access darf dieses Textfeld auf jeder Seite eines
+   mehrseitigen Kunden-Abschnitts wiederholen (z.B. "Gruppenkopfzeile
+   wiederholen") - `dieselstatistik.py` erkennt das und behandelt
+   aufeinanderfolgende Seiten mit derselben `Kunde_ID` als einen
+   zusammenhängenden Abschnitt.
+3. ```
+   python dieselstatistik.py [JAHR]
+   ```
+   Das Skript teilt die Gesamt-PDF anhand der Markierung in Einzel-PDFs je
+   Kunde auf (`DIESEL_VERSAND_DIR`) und versendet sie per E-Mail - mit
+   derselben Firma/Du/Sie-Anrede-Logik wie beim Rechnungsversand, über
+   eigene Vorlagen (`DIESEL_EMAIL_DU`/`_SIE`/`_FIRMA` + `_HTML`, Platzhalter
+   `{anrede}`, `{vorname}`, `{jahr}`). Ohne Jahresangabe wird das Vorjahr
+   verwendet. Erfolgreich versendete PDFs werden nach `DIESEL_ABLAGE_DIR`
+   archiviert; Kunden ohne hinterlegte E-Mail-Adresse werden übersprungen,
+   deren PDF bleibt im Versand-Ordner liegen und wird am Ende protokolliert
+   (kein automatischer Postversand, aber nichts geht unbemerkt unter).
 
-**Jährliche Auswertung und Versand** (`dieselstatistik.py`): Summiert den
-Dieselverbrauch je Kunde für ein Jahr und erzeugt je Kunde ein PDF, versendet
-per E-Mail:
-```
-python dieselstatistik.py [JAHR]
-```
-Ohne Jahresangabe wird das Vorjahr verwendet. Kunden ohne hinterlegte
-E-Mail-Adresse werden übersprungen (PDF wird trotzdem erzeugt und unter
-`DIESEL_STATEMENT_DIR/<Jahr>/` abgelegt) und am Ende protokolliert - es
-geht also nichts unbemerkt unter, es wird nur nicht automatisch per Post
-verschickt.
-
-Das PDF übernimmt Briefkopf und Fußzeile optisch exakt von der echten
-Rechnungsvorlage (Logo, Firmenblock, Kontaktdaten, Steuernummer/
-Bankverbindung) - inklusive der Original-Schriftart (`assets/*.ttf`,
-aus einer echten Rechnung extrahiert) und des Original-Logos
-(`assets/logo.png`). Es wird dabei **kein** echtes Rechnungs-PDF als
-Hintergrund wiederverwendet (das würde fremde Kundendaten unsichtbar, aber
-weiterhin textextrahierbar im PDF hinterlassen) - der komplette Briefkopf
-wird aus Logo + exakt vermessenen Textpositionen neu zusammengesetzt.
-Neue Firmendaten dafür in `config.py`: `SELLER_NAME_TITLE`,
-`SELLER_NAME_SUBTITLE`, `SELLER_MOBILE`, `SELLER_KFZ`.
-
-Ist eine Rechnung lang (viele Lieferungen im Jahr), wird das PDF automatisch
-mehrseitig, jede Seite mit vollständigem Briefkopf/Fußzeile.
+**Verworfener Ansatz:** Eine frühere Version hat den Dieselverbrauch
+selbst aus den Rechnungs-XML-Dateien erfasst (CSV-Protokoll) und ein
+eigenes PDF mit nachgebautem Rechnungs-Briefkopf erzeugt. Das wurde zugunsten
+des Access-Berichts wieder verworfen - weniger Code, eine Quelle der
+Wahrheit, keine Nacherfassung nötig.
 
 ## Test
 
@@ -151,5 +150,6 @@ aus Access überein. Ebenso getestet: Verhalten bei fehlgeschlagener
 ZUGFeRD-Erzeugung (Quelldateien bleiben liegen), Konsolen-Filterung der
 factur-x-Log-Meldungen, End-to-End-Lauf gegen die echte factur-x-Bibliothek
 (Version 7.10) inkl. Rücklesen der eingebetteten XML aus dem erzeugten PDF,
-sowie die Dieselverbrauchs-Erfassung (laufend und per Nacherfassung,
-inklusive Duplikatsvermeidung).
+sowie `dieselstatistik.py` gegen eine synthetische Mehrkunden-PDF
+(normaler Einzelkunde, Kunde ohne E-Mail, sowie ein über zwei Seiten
+laufender Kunde mit wiederholter Markierung).

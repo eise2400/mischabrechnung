@@ -1,38 +1,48 @@
-# Jährliche Dieselverbrauchs-Statistik je Kunde.
+# Dieselverbrauchs-Statistik: aus einem bestehenden Access-Bericht (einer
+# PDF-Datei für alle Kunden) Einzel-PDFs je Kunde aufteilen und per E-Mail
+# versenden.
 #
-# Liest das CSV-Protokoll (DIESEL_CSV_PATH, siehe diesel.py), summiert den
-# Dieselverbrauch je Kunde für ein Jahr, erzeugt je Kunde ein PDF im
-# optischen Layout der echten Rechnungsvorlage (gleicher Briefkopf und
-# gleiche Fußzeile - siehe assets/) und versendet es per E-Mail.
+# Access bleibt alleinige Quelle der Wahrheit für die Statistik selbst
+# (eigener Bericht, gruppiert je Kunde). Im Kopfbereich jedes
+# Kunden-Abschnitts ist dafür unsichtbar (weiße Schriftfarbe) folgende
+# Markierung als berechnetes Textfeld eingebettet:
+#
+#   ="<Dokumentart>Dieselstatistik</Dokumentart>" &
+#   "<Kunde_ID>" & [Kunde_ID] & "</Kunde_ID>" &
+#   "<Kunde_Vorname>" & [Kunde_Vorname] & "</Kunde_Vorname>" &
+#   "<Kunde_Nachname>" & [Kunde_Nachname] & "</Kunde_Nachname>" &
+#   "<Kunde_Geschlecht>" & [Kunde_Geschlecht] & "</Kunde_Geschlecht>" &
+#   "<Kunde_AnredeDu>" & [Kunde_AnredeDu] & "</Kunde_AnredeDu>" &
+#   "<Kunde_EmailAdresse>" & [Kunde_EmailAdresse] & "</Kunde_EmailAdresse>"
+#
+# (Kunde_ID und Kunde_Vorname/Kunde_Nachname zusätzlich zur ursprünglich
+# genannten Fassung - werden für Dateinamen bzw. die Anrede benötigt.)
+#
+# Dieses Skript erkennt "<Dokumentart>Dieselstatistik</Dokumentart>" als
+# Beginn eines Kunden-Abschnitts, teilt die Gesamt-PDF entsprechend auf
+# (ein Abschnitt kann mehrere Seiten umfassen) und versendet jede Einzel-PDF
+# per E-Mail - mit derselben Anrede-Logik (Firma/Du/Sie) wie beim
+# Rechnungsversand.
 #
 # Aufruf: python dieselstatistik.py [JAHR]
-# Ohne Jahresangabe wird das Vorjahr verwendet (die Statistik für ein Jahr
-# wird üblicherweise erst nach dessen Abschluss erstellt).
-#
-# Kunden ohne hinterlegte E-Mail-Adresse werden NICHT automatisch per Post
-# bedient - das PDF wird trotzdem erzeugt und archiviert, der Versand aber
-# übersprungen und am Ende aufgelistet, damit nichts unbemerkt untergeht.
+# Ohne Jahresangabe wird das Vorjahr verwendet (nur für Betreff/Ablage).
 
 import os
 import sys
-import csv
-import smtplib
+import re
 import logging
-from collections import defaultdict
-from decimal import Decimal, ROUND_HALF_UP
-from datetime import datetime, date
+import smtplib
+from datetime import date
 from email.message import EmailMessage
 
-from reportlab.pdfgen import canvas
-from reportlab.pdfbase import pdfmetrics
-from reportlab.pdfbase.ttfonts import TTFont
+from pypdf import PdfReader, PdfWriter
 
 try:
     from config import (
-        DIESEL_CSV_PATH, SMTP_SERVER, SMTP_PORT, GMX_EMAIL, GMX_PASSWORD, BCC,
-        EMAIL_senden, SELLER_NAME_TITLE, SELLER_NAME_SUBTITLE, SELLER_STREET,
-        SELLER_POSTCODE, SELLER_CITY, SELLER_PHONE, SELLER_MOBILE, SELLER_EMAIL,
-        SELLER_KFZ, SELLER_TAX_NUMBER, SELLER_BANK_NAME, SELLER_BIC, SELLER_IBAN,
+        DIESEL_REPORT_PDF, DIESEL_VERSAND_DIR, DIESEL_ABLAGE_DIR,
+        DIESEL_EMAIL_DU, DIESEL_EMAIL_SIE, DIESEL_EMAIL_FIRMA,
+        DIESEL_EMAIL_DU_HTML, DIESEL_EMAIL_SIE_HTML, DIESEL_EMAIL_FIRMA_HTML,
+        SMTP_SERVER, SMTP_PORT, GMX_EMAIL, GMX_PASSWORD, BCC, EMAIL_senden,
     )
 except ImportError:
     raise SystemExit(
@@ -40,261 +50,126 @@ except ImportError:
         "kopieren und mit den eigenen Zugangs- und Firmendaten befuellen."
     )
 
-try:
-    from config import DIESEL_STATEMENT_DIR
-except ImportError:
-    DIESEL_STATEMENT_DIR = "C:\\Mischabrechnung\\Dieselstatistik\\Versendet"
-
-# ---------------------------------------------------------------------------
-# Layout-Konstanten - aus einer echten Rechnungs-PDF vermessen (siehe
-# Entwicklungs-Chat), damit Briefkopf/Fußzeile optisch exakt übereinstimmen.
-# ---------------------------------------------------------------------------
-
-ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'assets')
-LOGO_PATH = os.path.join(ASSETS_DIR, 'logo.png')
-FONT_DEMIBOLD_PATH = os.path.join(ASSETS_DIR, 'sunset_demibold.ttf')
-FONT_LIGHT_PATH = os.path.join(ASSETS_DIR, 'sunset_light.ttf')
-FONT_DEMIBOLD = 'SunsetDemiBold'
-FONT_LIGHT = 'SunsetLight'
-
-PAGE_W, PAGE_H = 595.34, 842.06
-
-LOGO_RECT = (353.18, 728.06, 211.11, 77.786)  # x, y, w, h
-
-HEADER_DIVIDER_Y = 562.8
-TITLE_DIVIDER_Y = 503.1
-TABLE_HEADER_DIVIDER_Y = 480.4
-FOOTER_DIVIDER_Y = 82.1
-DIVIDER_X0, DIVIDER_X1 = 42.6, 567.0
-
-# Spalten der Lieferungstabelle (x-Koordinaten)
-COL_RECHNUNG_X = 50
-COL_LIEFERSCHEIN_X = 118
-COL_DATUM_X = 186
-COL_BEZEICHNUNG_X = 250
-COL_MENGE_X = 390
-COL_DIESEL_X = 567  # rechtsbündig
-
-ROW_HEIGHT = 18.5
-FIRST_ROW_Y = 467.0
-MIN_ROW_Y = 110.0  # unterhalb dieser Höhe beginnt eine neue Seite (Platz für Gesamt-Zeile bleibt)
-
-_fonts_registered = False
+MARKER_START = '<Dokumentart>Dieselstatistik</Dokumentart>'
 
 
-def _register_fonts():
-    global _fonts_registered
-    if _fonts_registered:
-        return
-    pdfmetrics.registerFont(TTFont(FONT_DEMIBOLD, FONT_DEMIBOLD_PATH))
-    pdfmetrics.registerFont(TTFont(FONT_LIGHT, FONT_LIGHT_PATH))
-    _fonts_registered = True
+def _extract_tag(text, tag):
+    m = re.search(rf'<{tag}>(.*?)</{tag}>', text)
+    return m.group(1) if m else ''
 
 
-def format_de(amount):
-    """Decimal -> deutsches Dezimalformat, z.B. Decimal('12.3') -> '12,30'."""
-    q = amount.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-    return f"{q:.2f}".replace('.', ',')
-
-
-def format_iban(iban):
-    """IBAN ohne Leerzeichen -> in 4er-Gruppen, wie auf der Rechnungsvorlage."""
-    iban = (iban or '').replace(' ', '')
-    return ' '.join(iban[i:i + 4] for i in range(0, len(iban), 4))
-
-
-def draw_letterhead(c):
-    """Zeichnet den Briefkopf (Logo, Absenderzeile, Verkäuferblock) exakt wie
-    auf der echten Rechnungsvorlage."""
-    c.drawImage(LOGO_PATH, *LOGO_RECT, mask='auto')
-
-    c.setFont(FONT_LIGHT, 9.05)
-    absenderzeile = f"{SELLER_NAME_TITLE} - {SELLER_STREET} - {SELLER_POSTCODE} {SELLER_CITY}"
-    c.drawString(49.2, 710.0, absenderzeile)
-    breite = c.stringWidth(absenderzeile, FONT_LIGHT, 9.05)
-    c.line(48.3, 705.1, 48.3 + breite, 705.1)
-
-    c.setFont(FONT_DEMIBOLD, 19.08)
-    c.drawString(393.6, 699.8, SELLER_NAME_TITLE)
-    if SELLER_NAME_SUBTITLE:
-        c.setFont(FONT_DEMIBOLD, 14.08)
-        c.drawString(399.2, 679.1, SELLER_NAME_SUBTITLE)
-
-    kontakt_rows = [
-        ('Tel.:', SELLER_PHONE, 660.8),
-        ('Mobil:', SELLER_MOBILE, 646.5),
-        ('Mail:', SELLER_EMAIL, 632.3),
-        ('KfZ:', SELLER_KFZ, 618.0),
-    ]
-    c.setFont(FONT_LIGHT, 10.06)
-    for label, value, y in kontakt_rows:
-        if not value:
+def find_customer_sections(reader):
+    """Liefert eine Liste von (start_seite, metadata-dict) für jeden
+    gefundenen Kunden-Abschnitt, in Seitenreihenfolge. Mehrere
+    aufeinanderfolgende Seiten mit derselben Kunde_ID gelten als ein
+    Abschnitt (falls Access die Gruppenkopfzeile auf jeder Seite
+    wiederholt, statt nur auf der ersten Seite des Abschnitts)."""
+    sections = []
+    last_kunde_id = None
+    for i, page in enumerate(reader.pages):
+        text = page.extract_text() or ''
+        if MARKER_START not in text:
             continue
-        c.drawRightString(436, y, label)
-        c.drawString(439, y, value)
 
-    c.line(DIVIDER_X0, HEADER_DIVIDER_Y, DIVIDER_X1, HEADER_DIVIDER_Y)
+        kunde_id = _extract_tag(text, 'Kunde_ID')
+        if kunde_id and kunde_id == last_kunde_id:
+            continue  # Fortsetzungsseite desselben Kunden
+
+        metadata = {
+            'kunde_id': kunde_id,
+            'vorname': _extract_tag(text, 'Kunde_Vorname'),
+            'nachname': _extract_tag(text, 'Kunde_Nachname'),
+            'geschlecht': _extract_tag(text, 'Kunde_Geschlecht') or 'Firma',
+            'anrededu': _extract_tag(text, 'Kunde_AnredeDu') or '0',
+            'email': _extract_tag(text, 'Kunde_EmailAdresse'),
+        }
+        sections.append((i, metadata))
+        last_kunde_id = kunde_id
+
+    return sections
 
 
-def draw_footer(c):
-    """Zeichnet die Fußzeile (gleicher Text wie auf der Rechnungsvorlage)."""
-    c.line(DIVIDER_X0, FOOTER_DIVIDER_Y, DIVIDER_X1, FOOTER_DIVIDER_Y)
+def split_report(report_pdf_path, output_dir, jahr):
+    """Teilt die Gesamt-PDF anhand der Markierungen in Einzel-PDFs auf.
+    Gibt eine Liste von (pdf_path, metadata) zurück."""
+    reader = PdfReader(report_pdf_path)
+    sections = find_customer_sections(reader)
+    if not sections:
+        logging.critical(f"Keine Kunden-Markierungen ('{MARKER_START}') in "
+                          f"{report_pdf_path} gefunden - falsches PDF, oder "
+                          f"Markierung im Access-Bericht nicht korrekt "
+                          f"eingerichtet?")
+        return []
 
-    c.setFont(FONT_LIGHT, 9.05)
-    c.drawString(46.0, 69.6, "Die gelieferte Ware bleibt bis zur vollständigen Zahlung")
-    c.drawString(46.0, 58.4, "Eigentum des Rechnungsstellers. Gerichtsstand ist Kelheim.")
-
-    footer_rows = [
-        ('Steuernummer:', SELLER_TAX_NUMBER, 70.0),
-        ('Bankverbindung:', SELLER_BANK_NAME, 58.8),
-        ('BIC:', SELLER_BIC, 47.5),
-        ('IBAN:', format_iban(SELLER_IBAN), 36.3),
-    ]
-    for label, value, y in footer_rows:
-        if not value:
+    os.makedirs(output_dir, exist_ok=True)
+    ergebnisse = []
+    for idx, (start, metadata) in enumerate(sections):
+        ende = sections[idx + 1][0] if idx + 1 < len(sections) else len(reader.pages)
+        if not metadata['kunde_id']:
+            logging.warning(f"...Abschnitt ab Seite {start + 1} hat keine Kunde_ID "
+                             f"in der Markierung, wird uebersprungen (Access-Formel "
+                             f"pruefen).")
             continue
-        c.drawRightString(406, y, label)
-        c.drawString(408, y, value)
 
+        writer = PdfWriter()
+        for p in range(start, ende):
+            writer.add_page(reader.pages[p])
 
-def draw_buyer_address(c, name, adresse, postleitzahl, ort):
-    c.setFont(FONT_DEMIBOLD, 12)
-    c.drawString(49, 687, name)
-    c.setFont(FONT_LIGHT, 12)
-    if adresse:
-        c.drawString(49, 669, adresse)
-    if postleitzahl or ort:
-        c.drawString(49, 638, f"{postleitzahl} {ort}".strip())
+        pdf_path = os.path.join(output_dir, f"Diesel_{jahr}_{metadata['kunde_id']}.pdf")
+        with open(pdf_path, 'wb') as f:
+            writer.write(f)
 
+        logging.info(f"...Kunde {metadata['kunde_id']}: Seiten {start + 1}-{ende} "
+                     f"-> {pdf_path}")
+        ergebnisse.append((pdf_path, metadata))
 
-def draw_title_row(c, jahr, kunde_id):
-    c.setFont(FONT_DEMIBOLD, 12)
-    c.drawString(43, 524.4, f"Dieselverbrauchs-Statistik {jahr}")
-    c.drawRightString(567, 524.4, f"Kunden-Nr.: {kunde_id}")
-    c.line(DIVIDER_X0, TITLE_DIVIDER_Y, DIVIDER_X1, TITLE_DIVIDER_Y)
-
-
-def draw_table_header(c):
-    y = 490
-    c.setFont(FONT_DEMIBOLD, 9.5)
-    c.drawString(COL_RECHNUNG_X, y, "Rechnung-Nr.")
-    c.drawString(COL_LIEFERSCHEIN_X, y, "Lieferschein")
-    c.drawString(COL_DATUM_X, y, "Datum")
-    c.drawString(COL_BEZEICHNUNG_X, y, "Bezeichnung")
-    c.drawString(COL_MENGE_X, y, "Menge")
-    c.drawRightString(COL_DIESEL_X, y, "Diesel (l)")
-    c.line(45.4, TABLE_HEADER_DIVIDER_Y, DIVIDER_X1, TABLE_HEADER_DIVIDER_Y)
-
-
-def _sort_key(row):
-    try:
-        return datetime.strptime(row['lieferdatum'], '%d.%m.%Y')
-    except (ValueError, KeyError):
-        return datetime.min
-
-
-def build_statement_pdf(output_path, kunde_id, name, adresse, postleitzahl, ort,
-                         jahr, lieferungen):
-    """Erzeugt das Dieselstatistik-PDF für einen Kunden (ggf. mehrseitig,
-    falls mehr Lieferungen als auf eine Seite passen)."""
-    _register_fonts()
-
-    lieferungen = sorted(lieferungen, key=_sort_key)
-    gesamt = sum((Decimal(r['diesel_liter']) for r in lieferungen), Decimal('0'))
-
-    c = canvas.Canvas(output_path, pagesize=(PAGE_W, PAGE_H))
-
-    def neue_seite():
-        draw_letterhead(c)
-        draw_buyer_address(c, name, adresse, postleitzahl, ort)
-        draw_title_row(c, jahr, kunde_id)
-        draw_table_header(c)
-        draw_footer(c)
-        return FIRST_ROW_Y
-
-    y = neue_seite()
-    c.setFont(FONT_LIGHT, 10.04)
-    for row in lieferungen:
-        if y < MIN_ROW_Y:
-            c.showPage()
-            y = neue_seite()
-            c.setFont(FONT_LIGHT, 10.04)
-
-        menge_text = f"{row['menge']} {row['mengeneinheit']}".strip()
-        c.drawString(COL_RECHNUNG_X, y, row['rechnung_id'])
-        c.drawString(COL_LIEFERSCHEIN_X, y, row.get('lieferschein', ''))
-        c.drawString(COL_DATUM_X, y, row['lieferdatum'])
-        c.drawString(COL_BEZEICHNUNG_X, y, row['bezeichnung'])
-        c.drawString(COL_MENGE_X, y, menge_text)
-        c.drawRightString(COL_DIESEL_X, y, format_de(Decimal(row['diesel_liter'])))
-        y -= ROW_HEIGHT
-
-    y -= 6
-    c.line(DIVIDER_X0, y, DIVIDER_X1, y)
-    y -= 20
-    c.setFont(FONT_DEMIBOLD, 11)
-    c.drawString(408, y, f"Gesamt {jahr}")
-    c.drawRightString(567, y, f"{format_de(gesamt)} l")
-
-    c.save()
-    return gesamt
+    return ergebnisse
 
 
 # ---------------------------------------------------------------------------
-# Datenaufbereitung
+# Anrede (identische Logik wie im Rechnungsversand: Firma/Du/Sie)
 # ---------------------------------------------------------------------------
 
-def load_rows_for_year(csv_path, jahr):
-    """Liest DIESEL_CSV_PATH und gruppiert die Zeilen des angegebenen Jahres
-    (nach Lieferdatum) je Kunde."""
-    if not os.path.exists(csv_path):
-        logging.critical(f"CSV-Protokoll '{csv_path}' nicht gefunden.")
-        return {}
+def bestimme_anrede(metadata):
+    geschlecht = metadata['geschlecht']
+    anrededu = metadata['anrededu'] == '-1'
+    vorname = metadata['vorname']
+    nachname = metadata['nachname']
 
-    jahr_str = str(jahr)
-    kunden = defaultdict(lambda: {'rows': [], 'stamm': None})
-
-    with open(csv_path, 'r', encoding='utf-8', newline='') as f:
-        reader = csv.DictReader(f, delimiter=';')
-        for row in reader:
-            lieferdatum = row.get('lieferdatum', '')
-            if lieferdatum[-4:] != jahr_str:
-                continue
-            kunde_id = row.get('kunde_id', '')
-            kunden[kunde_id]['rows'].append(row)
-            # Stammdaten (Name/Adresse/E-Mail) von der jeweils neuesten Zeile
-            # übernehmen, falls sich z.B. die Adresse im Jahresverlauf geändert hat.
-            kunden[kunde_id]['stamm'] = row
-
-    return kunden
+    if geschlecht == 'Firma':
+        return DIESEL_EMAIL_FIRMA, DIESEL_EMAIL_FIRMA_HTML, 'Sehr geehrte Damen und Herren'
+    elif anrededu:
+        anrede = 'Liebe' + ('r ' if geschlecht == 'Mann' else ' ') + vorname
+        return DIESEL_EMAIL_DU, DIESEL_EMAIL_DU_HTML, anrede
+    else:
+        anrede = 'Sehr geehrte' + ('r Herr ' if geschlecht == 'Mann' else ' Frau ') + nachname
+        return DIESEL_EMAIL_SIE, DIESEL_EMAIL_SIE_HTML, anrede
 
 
-def kundenname(stamm):
-    vorname = stamm.get('vorname', '')
-    nachname = stamm.get('nachname', '')
-    name = f"{vorname} {nachname}".strip()
-    return name or f"Kunde {stamm.get('kunde_id', '')}"
+def baue_email_inhalte(metadata, jahr):
+    quelle, quelle_html, anrede = bestimme_anrede(metadata)
+    with open(quelle, 'r', encoding='utf-8') as f:
+        text = f.read()
+    with open(quelle_html, 'r', encoding='utf-8') as f:
+        html = f.read()
+
+    werte = {'anrede': anrede, 'vorname': metadata['vorname'], 'jahr': str(jahr)}
+    for key, value in werte.items():
+        text = text.replace(f'{{{key}}}', value)
+        html = html.replace(f'{{{key}}}', value)
+    return text, html
 
 
-# ---------------------------------------------------------------------------
-# E-Mail-Versand
-# ---------------------------------------------------------------------------
-
-def send_statement_email(empfaenger, name, jahr, pdf_path):
+def send_statement_email(empfaenger, text, html, jahr, pdf_path):
     msg = EmailMessage()
     msg['From'] = GMX_EMAIL
     msg['To'] = empfaenger
-    msg['Subject'] = f"Dieselverbrauchs-Statistik {jahr}"
-    msg.set_content(
-        f"Guten Tag,\n\n"
-        f"anbei die Dieselverbrauchs-Statistik für das Jahr {jahr}.\n\n"
-        f"Freundliche Grüße\n{SELLER_NAME_TITLE}"
-    )
+    msg['Subject'] = f"Ihre Dieselverbrauchs-Statistik {jahr}"
+    msg.set_content(text)
+    msg.add_alternative(html, subtype='html')
     with open(pdf_path, 'rb') as f:
-        msg.add_attachment(
-            f.read(), maintype='application', subtype='pdf',
-            filename=os.path.basename(pdf_path)
-        )
+        msg.add_attachment(f.read(), maintype='application', subtype='pdf',
+                            filename=os.path.basename(pdf_path))
 
     recipients = [empfaenger]
     if BCC:
@@ -302,78 +177,65 @@ def send_statement_email(empfaenger, name, jahr, pdf_path):
 
     if not EMAIL_senden:
         logging.info(f"...EMAIL_senden=False, Versand an {empfaenger} uebersprungen (Testlauf).")
-        return True
+        return
 
     with smtplib.SMTP(SMTP_SERVER, SMTP_PORT) as server:
         server.starttls()
         server.login(GMX_EMAIL, GMX_PASSWORD)
         server.send_message(msg, to_addrs=recipients)
-    return True
 
-
-# ---------------------------------------------------------------------------
-# Hauptprogramm
-# ---------------------------------------------------------------------------
 
 def main():
     logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 
-    if len(sys.argv) > 1:
-        jahr = int(sys.argv[1])
-    else:
-        jahr = date.today().year - 1
+    jahr = int(sys.argv[1]) if len(sys.argv) > 1 else date.today().year - 1
+    logging.info(f"Dieselverbrauchs-Statistik {jahr}: teile {DIESEL_REPORT_PDF} auf.")
 
-    logging.info(f"Erstelle Dieselverbrauchs-Statistik fuer {jahr}.")
-
-    kunden = load_rows_for_year(DIESEL_CSV_PATH, jahr)
-    if not kunden:
-        logging.info(f"Keine Dieselverbrauchs-Daten fuer {jahr} gefunden.")
+    if not os.path.exists(DIESEL_REPORT_PDF):
+        logging.critical(f"Bericht-PDF '{DIESEL_REPORT_PDF}' nicht gefunden.")
         return
 
-    ausgabe_dir = os.path.join(DIESEL_STATEMENT_DIR, str(jahr))
-    os.makedirs(ausgabe_dir, exist_ok=True)
+    abschnitte = split_report(DIESEL_REPORT_PDF, DIESEL_VERSAND_DIR, jahr)
+    if not abschnitte:
+        return
 
-    ohne_email = []
+    ablage_jahr_dir = os.path.join(DIESEL_ABLAGE_DIR, str(jahr))
+    os.makedirs(ablage_jahr_dir, exist_ok=True)
+
     versendet = 0
     fehler = 0
+    ohne_email = []
 
-    for kunde_id, daten in sorted(kunden.items()):
-        stamm = daten['stamm']
-        name = kundenname(stamm)
-        pdf_path = os.path.join(ausgabe_dir, f"Diesel_{jahr}_{kunde_id}.pdf")
-
-        try:
-            gesamt = build_statement_pdf(
-                pdf_path, kunde_id, name,
-                stamm.get('adresse', ''), stamm.get('postleitzahl', ''), stamm.get('ort', ''),
-                jahr, daten['rows'],
-            )
-            logging.info(f"...{name} (Kunde {kunde_id}): {format_de(gesamt)} l, "
-                         f"PDF erzeugt: {pdf_path}")
-        except Exception as e:
-            logging.error(f"...Fehler beim Erzeugen des PDF fuer Kunde {kunde_id}: {e}")
-            fehler += 1
-            continue
-
-        empfaenger = stamm.get('email', '')
+    for pdf_path, metadata in abschnitte:
+        name = f"{metadata['vorname']} {metadata['nachname']}".strip() or metadata['kunde_id']
+        empfaenger = metadata['email']
         if not empfaenger:
-            logging.warning(f"...{name} (Kunde {kunde_id}) hat keine E-Mail-Adresse "
-                             f"hinterlegt - PDF liegt in {pdf_path}, kein Versand.")
-            ohne_email.append((kunde_id, name))
+            logging.warning(f"...{name} (Kunde {metadata['kunde_id']}) hat keine "
+                             f"E-Mail-Adresse - PDF liegt in {pdf_path}, kein Versand.")
+            ohne_email.append((metadata['kunde_id'], name))
             continue
 
         try:
-            send_statement_email(empfaenger, name, jahr, pdf_path)
-            logging.info(f"...an {empfaenger} gesendet.")
+            text, html = baue_email_inhalte(metadata, jahr)
+            send_statement_email(empfaenger, text, html, jahr, pdf_path)
+            logging.info(f"...{name} (Kunde {metadata['kunde_id']}): an {empfaenger} gesendet.")
             versendet += 1
         except Exception as e:
-            logging.error(f"...Fehler beim E-Mail-Versand an {empfaenger}: {e}")
+            logging.error(f"...Fehler beim Versand an {name} (Kunde {metadata['kunde_id']}, "
+                           f"{empfaenger}): {e}")
             fehler += 1
+            continue
+
+        ziel = os.path.join(ablage_jahr_dir, os.path.basename(pdf_path))
+        try:
+            os.replace(pdf_path, ziel)
+        except OSError as e:
+            logging.error(f"...Fehler beim Archivieren von {pdf_path}: {e}")
 
     logging.info(f"Fertig. {versendet} E-Mail(s) versendet, {fehler} Fehler, "
                  f"{len(ohne_email)} Kunde(n) ohne E-Mail-Adresse.")
     if ohne_email:
-        logging.info("Kunden ohne E-Mail-Adresse (PDF liegt im Ausgabeverzeichnis, "
+        logging.info("Kunden ohne E-Mail-Adresse (PDF liegt weiterhin im Versand-Ordner, "
                       "manueller Versand/Postweg noetig):")
         for kunde_id, name in ohne_email:
             logging.info(f"  - {name} (Kunde {kunde_id})")

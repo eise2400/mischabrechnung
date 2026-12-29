@@ -60,14 +60,6 @@ SELLER_IBAN = "DE00000000000000000000"
 SELLER_BIC = "XXXXXXXXXXX"
 SELLER_BANK_NAME = "Musterbank"
 
-# Zusätzliche Firmendaten nur für den Briefkopf des Dieselstatistik-PDFs
-# (dieselstatistik.py) - bilden den Briefkopf der echten Rechnungsvorlage
-# nach (siehe assets/).
-SELLER_NAME_TITLE = "Musterfirma GmbH"      # große Zeile im Briefkopf
-SELLER_NAME_SUBTITLE = ""                   # kleinere Zeile darunter, falls vorhanden
-SELLER_MOBILE = ""
-SELLER_KFZ = ""                             # z.B. amtliches Kennzeichen, falls im Briefkopf gewünscht
-
 DEFAULT_COUNTRY = "DE"   # Access liefert kein Länderfeld für den Kunden
 CURRENCY_CODE = "EUR"
 
@@ -99,19 +91,30 @@ USTTYP_ZERO_RATE_CATEGORY_MAP = {
 USTTYP_ZERO_RATE_DEFAULT = 'E'
 
 # --- Dieselverbrauchs-Statistik ------------------------------------------
+#
+# Die Statistik kommt direkt aus einem bestehenden Access-Bericht (Access
+# bleibt alleinige Quelle der Wahrheit). Access exportiert den Bericht für
+# alle Kunden als eine große PDF-Datei; dieselstatistik.py teilt sie anhand
+# einer je Kunde unsichtbar (weiße Schrift) eingebetteten Markierung in
+# Einzel-PDFs auf und versendet sie per E-Mail. Siehe README für das
+# genaue Format der Markierung.
 
-# CSV-Protokoll, in das bei jeder erfolgreich verarbeiteten Rechnung
-# automatisch die Dieselverbrauchs-Angaben eingetragen werden - Grundlage
-# für die jährliche Dieselstatistik je Kunde (siehe dieselstatistik.py).
-DIESEL_CSV_PATH = "C:\\Mischabrechnung\\Dieselstatistik\\dieselverbrauch.csv"
+# Vom Access-Bericht exportierte Gesamt-PDF (ein Kunde je Abschnitt/Seite).
+DIESEL_REPORT_PDF = "C:\\Mischabrechnung\\Dieselstatistik\\Bericht.pdf"
 
-# Verzeichnis für die einmalige Nacherfassung bereits verarbeiteter
-# Rechnungen (z.B. ein erneuter Access-Export aller Rechnungen eines
-# Jahres), siehe diesel_backfill.py. Wird nur gelesen - nichts wird dort
-# verändert oder gelöscht.
-DIESEL_BACKFILL_DIR = "C:\\Mischabrechnung\\Dieselstatistik\\Nacherfassung"
+# Verzeichnis für die aufgeteilten Einzel-PDFs vor dem Versand.
+DIESEL_VERSAND_DIR = "C:\\Mischabrechnung\\Dieselstatistik\\Versenden"
 
-# Verzeichnis, in dem dieselstatistik.py die erzeugten PDFs je Jahr ablegt
-# (Unterordner je Jahr), unabhängig vom E-Mail-Versand.
-DIESEL_STATEMENT_DIR = "C:\\Mischabrechnung\\Dieselstatistik\\Versendet"
+# Archiv der versendeten Einzel-PDFs (Unterordner je Jahr).
+DIESEL_ABLAGE_DIR = "C:\\Mischabrechnung\\Dieselstatistik\\Ablage"
+
+# E-Mail-Vorlagen für den Dieselstatistik-Versand (eigene Texte, getrennt
+# von den Rechnungs-Vorlagen oben - gleiche Platzhalter {anrede}/{vorname},
+# zusätzlich {jahr}).
+DIESEL_EMAIL_DU = "C:\\Mischabrechnung\\Dieselstatistik\\Vorlage-Diesel-Du.txt"
+DIESEL_EMAIL_SIE = "C:\\Mischabrechnung\\Dieselstatistik\\Vorlage-Diesel-Sie.txt"
+DIESEL_EMAIL_FIRMA = "C:\\Mischabrechnung\\Dieselstatistik\\Vorlage-Diesel-Sie.txt"
+DIESEL_EMAIL_DU_HTML = "C:\\Mischabrechnung\\Dieselstatistik\\Vorlage-Diesel-Du.html"
+DIESEL_EMAIL_SIE_HTML = "C:\\Mischabrechnung\\Dieselstatistik\\Vorlage-Diesel-Sie.html"
+DIESEL_EMAIL_FIRMA_HTML = "C:\\Mischabrechnung\\Dieselstatistik\\Vorlage-Diesel-Sie.html"
 
