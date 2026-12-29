@@ -24,12 +24,29 @@
 # per E-Mail - mit derselben Anrede-Logik (Firma/Du/Sie) wie beim
 # Rechnungsversand.
 #
-# Aufruf: python dieselstatistik.py [JAHR]
-# Ohne Jahresangabe wird das Vorjahr verwendet (nur für Betreff/Ablage).
+# Zwei getrennte Schritte, damit vor dem tatsächlichen Versand eine
+# Kontrolle möglich ist (ob das Skript korrekt gelaufen ist, ob die Anrede
+# je Kunde richtig ermittelt wurde):
+#
+#   python dieselstatistik.py split [JAHR]
+#       Teilt den Access-Bericht auf (DIESEL_VERSAND_DIR) und schreibt eine
+#       Übersichtsdatei (Uebersicht_<Jahr>.csv) mit Kunde/E-Mail/Anrede je
+#       PDF - versendet noch NICHTS. Vor dem nächsten Schritt prüfen:
+#       Übersicht durchsehen, stichprobenartig einzelne PDFs öffnen.
+#
+#   python dieselstatistik.py send [JAHR]
+#       Versendet die bereits aufgeteilten PDFs aus DIESEL_VERSAND_DIR per
+#       E-Mail (mit Pause zwischen den E-Mails, wie beim Rechnungsversand)
+#       und archiviert sie anschließend nach DIESEL_ABLAGE_DIR.
+#
+# Ohne Jahresangabe wird jeweils das Vorjahr verwendet.
 
 import os
 import sys
 import re
+import csv
+import time
+import random
 import logging
 import smtplib
 from datetime import date
@@ -58,6 +75,17 @@ def _extract_tag(text, tag):
     return m.group(1) if m else ''
 
 
+def _extract_metadata(text):
+    return {
+        'kunde_id': _extract_tag(text, 'Kunde_ID'),
+        'vorname': _extract_tag(text, 'Kunde_Vorname'),
+        'nachname': _extract_tag(text, 'Kunde_Nachname'),
+        'geschlecht': _extract_tag(text, 'Kunde_Geschlecht') or 'Firma',
+        'anrededu': _extract_tag(text, 'Kunde_AnredeDu') or '0',
+        'email': _extract_tag(text, 'Kunde_EmailAdresse'),
+    }
+
+
 def find_customer_sections(reader):
     """Liefert eine Liste von (start_seite, metadata-dict) für jeden
     gefundenen Kunden-Abschnitt, in Seitenreihenfolge. Mehrere
@@ -75,14 +103,7 @@ def find_customer_sections(reader):
         if kunde_id and kunde_id == last_kunde_id:
             continue  # Fortsetzungsseite desselben Kunden
 
-        metadata = {
-            'kunde_id': kunde_id,
-            'vorname': _extract_tag(text, 'Kunde_Vorname'),
-            'nachname': _extract_tag(text, 'Kunde_Nachname'),
-            'geschlecht': _extract_tag(text, 'Kunde_Geschlecht') or 'Firma',
-            'anrededu': _extract_tag(text, 'Kunde_AnredeDu') or '0',
-            'email': _extract_tag(text, 'Kunde_EmailAdresse'),
-        }
+        metadata = _extract_metadata(text)
         sections.append((i, metadata))
         last_kunde_id = kunde_id
 
@@ -124,6 +145,21 @@ def split_report(report_pdf_path, output_dir, jahr):
         ergebnisse.append((pdf_path, metadata))
 
     return ergebnisse
+
+
+def write_overview(abschnitte, path):
+    """Schreibt eine CSV-Übersicht (Kunde, E-Mail, ermittelte Anrede, Status,
+    Dateiname) zur Kontrolle vor dem eigentlichen Versand - insbesondere ob
+    die Anrede (Firma/Du/Sie) je Kunde korrekt ermittelt wurde."""
+    with open(path, 'w', encoding='utf-8', newline='') as f:
+        writer = csv.writer(f, delimiter=';')
+        writer.writerow(['kunde_id', 'name', 'email', 'anrede', 'status', 'pdf_datei'])
+        for pdf_path, metadata in abschnitte:
+            name = f"{metadata['vorname']} {metadata['nachname']}".strip()
+            _, _, anrede = bestimme_anrede(metadata)
+            status = 'OK' if metadata['email'] else 'FEHLT E-Mail-Adresse'
+            writer.writerow([metadata['kunde_id'], name, metadata['email'], anrede,
+                              status, os.path.basename(pdf_path)])
 
 
 # ---------------------------------------------------------------------------
@@ -185,10 +221,9 @@ def send_statement_email(empfaenger, text, html, jahr, pdf_path):
         server.send_message(msg, to_addrs=recipients)
 
 
-def main():
-    logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
-
-    jahr = int(sys.argv[1]) if len(sys.argv) > 1 else date.today().year - 1
+def tue_split(jahr):
+    """Teilt den Access-Bericht auf und schreibt die Kontroll-Übersicht.
+    Versendet NICHTS."""
     logging.info(f"Dieselverbrauchs-Statistik {jahr}: teile {DIESEL_REPORT_PDF} auf.")
 
     if not os.path.exists(DIESEL_REPORT_PDF):
@@ -199,34 +234,83 @@ def main():
     if not abschnitte:
         return
 
+    uebersicht_path = os.path.join(DIESEL_VERSAND_DIR, f"Uebersicht_{jahr}.csv")
+    write_overview(abschnitte, uebersicht_path)
+
+    logging.info(f"{len(abschnitte)} Kunden-PDF(s) erzeugt in {DIESEL_VERSAND_DIR}.")
+    logging.info(f"Vor dem Versand pruefen: {uebersicht_path} (Anrede je Kunde) "
+                 f"sowie stichprobenartig einzelne PDFs oeffnen.")
+    logging.info(f"Danach Versand starten mit: python dieselstatistik.py send {jahr}")
+
+
+def tue_send(jahr):
+    """Versendet die bereits aufgeteilten PDFs aus DIESEL_VERSAND_DIR per
+    E-Mail, mit Pause zwischen den E-Mails (wie beim Rechnungsversand), und
+    archiviert sie anschließend. Liest die Kunden-Metadaten erneut aus der
+    jeweiligen Einzel-PDF (gleiche Markierung wie beim Aufteilen) - unabhängig
+    von der Übersichtsdatei, die nur zur menschlichen Kontrolle dient."""
+    logging.info(f"Dieselverbrauchs-Statistik {jahr}: Versand aus {DIESEL_VERSAND_DIR}.")
+
+    praefix = f"Diesel_{jahr}_"
+    dateien = sorted(
+        f for f in os.listdir(DIESEL_VERSAND_DIR)
+        if f.startswith(praefix) and f.endswith('.pdf')
+    ) if os.path.isdir(DIESEL_VERSAND_DIR) else []
+
+    if not dateien:
+        logging.info(f"Keine ausstehenden Dieselstatistik-PDFs fuer {jahr} in "
+                     f"{DIESEL_VERSAND_DIR} gefunden (vorher 'split' ausfuehren?).")
+        return
+
     ablage_jahr_dir = os.path.join(DIESEL_ABLAGE_DIR, str(jahr))
     os.makedirs(ablage_jahr_dir, exist_ok=True)
 
     versendet = 0
     fehler = 0
     ohne_email = []
+    durchlauf = 0
 
-    for pdf_path, metadata in abschnitte:
+    for dateiname in dateien:
+        pdf_path = os.path.join(DIESEL_VERSAND_DIR, dateiname)
+        text = PdfReader(pdf_path).pages[0].extract_text() or ''
+        if MARKER_START not in text:
+            logging.error(f"...{dateiname}: keine Markierung gefunden, uebersprungen.")
+            fehler += 1
+            continue
+        metadata = _extract_metadata(text)
+
         name = f"{metadata['vorname']} {metadata['nachname']}".strip() or metadata['kunde_id']
         empfaenger = metadata['email']
         if not empfaenger:
             logging.warning(f"...{name} (Kunde {metadata['kunde_id']}) hat keine "
-                             f"E-Mail-Adresse - PDF liegt in {pdf_path}, kein Versand.")
+                             f"E-Mail-Adresse - PDF bleibt in {pdf_path} liegen.")
             ohne_email.append((metadata['kunde_id'], name))
             continue
 
+        if durchlauf > 0:
+            # Pause zwischen den E-Mails (zufaellig zwischen 3 und 7 Minuten),
+            # wie beim Rechnungsversand.
+            wartezeit = random.randint(180, 420)
+            logging.info(f"...warte {wartezeit} Sekunden...")
+            time.sleep(wartezeit)
+        durchlauf += 1
+
         try:
-            text, html = baue_email_inhalte(metadata, jahr)
-            send_statement_email(empfaenger, text, html, jahr, pdf_path)
+            text_inhalt, html_inhalt = baue_email_inhalte(metadata, jahr)
+            send_statement_email(empfaenger, text_inhalt, html_inhalt, jahr, pdf_path)
             logging.info(f"...{name} (Kunde {metadata['kunde_id']}): an {empfaenger} gesendet.")
             versendet += 1
+        except (smtplib.SMTPException, OSError) as e:
+            logging.error(f"...Problem beim eigentlichen E-Mail-Versand an {empfaenger}: "
+                           f"{e}. Abbruch des weiteren Versands.")
+            fehler += 1
+            break
         except Exception as e:
-            logging.error(f"...Fehler beim Versand an {name} (Kunde {metadata['kunde_id']}, "
-                           f"{empfaenger}): {e}")
+            logging.error(f"...Fehler bei {name} (Kunde {metadata['kunde_id']}): {e}")
             fehler += 1
             continue
 
-        ziel = os.path.join(ablage_jahr_dir, os.path.basename(pdf_path))
+        ziel = os.path.join(ablage_jahr_dir, dateiname)
         try:
             os.replace(pdf_path, ziel)
         except OSError as e:
@@ -241,5 +325,24 @@ def main():
             logging.info(f"  - {name} (Kunde {kunde_id})")
 
 
+def main():
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+
+    if len(sys.argv) < 2 or sys.argv[1] not in ('split', 'send'):
+        print("Aufruf: python dieselstatistik.py split|send [JAHR]")
+        print("  split - Access-Bericht aufteilen, Kontroll-Uebersicht erzeugen (versendet nichts)")
+        print("  send  - bereits aufgeteilte PDFs aus DIESEL_VERSAND_DIR per E-Mail versenden")
+        return
+
+    modus = sys.argv[1]
+    jahr = int(sys.argv[2]) if len(sys.argv) > 2 else date.today().year - 1
+
+    if modus == 'split':
+        tue_split(jahr)
+    else:
+        tue_send(jahr)
+
+
 if __name__ == '__main__':
     main()
+

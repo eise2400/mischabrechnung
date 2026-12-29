@@ -122,18 +122,31 @@ keine separate Datenerfassung in diesem Projekt nötig.
    wiederholen") - `dieselstatistik.py` erkennt das und behandelt
    aufeinanderfolgende Seiten mit derselben `Kunde_ID` als einen
    zusammenhängenden Abschnitt.
-3. ```
-   python dieselstatistik.py [JAHR]
+3. **Aufteilen und kontrollieren** (versendet noch nichts):
    ```
-   Das Skript teilt die Gesamt-PDF anhand der Markierung in Einzel-PDFs je
-   Kunde auf (`DIESEL_VERSAND_DIR`) und versendet sie per E-Mail - mit
-   derselben Firma/Du/Sie-Anrede-Logik wie beim Rechnungsversand, über
-   eigene Vorlagen (`DIESEL_EMAIL_DU`/`_SIE`/`_FIRMA` + `_HTML`, Platzhalter
-   `{anrede}`, `{vorname}`, `{jahr}`). Ohne Jahresangabe wird das Vorjahr
-   verwendet. Erfolgreich versendete PDFs werden nach `DIESEL_ABLAGE_DIR`
-   archiviert; Kunden ohne hinterlegte E-Mail-Adresse werden übersprungen,
-   deren PDF bleibt im Versand-Ordner liegen und wird am Ende protokolliert
-   (kein automatischer Postversand, aber nichts geht unbemerkt unter).
+   python dieselstatistik.py split [JAHR]
+   ```
+   Teilt die Gesamt-PDF anhand der Markierung in Einzel-PDFs je Kunde auf
+   (`DIESEL_VERSAND_DIR`) und schreibt zusätzlich eine Übersichtsdatei
+   `Uebersicht_<Jahr>.csv` (Kunde, E-Mail, ermittelte Anrede, Status) - vor
+   dem eigentlichen Versand prüfen, ob die Anrede je Kunde korrekt ist und
+   stichprobenartig einzelne PDFs öffnen.
+4. **Versenden** (erst nach der Kontrolle):
+   ```
+   python dieselstatistik.py send [JAHR]
+   ```
+   Versendet die bereits aufgeteilten PDFs aus `DIESEL_VERSAND_DIR` per
+   E-Mail - mit derselben Firma/Du/Sie-Anrede-Logik wie beim
+   Rechnungsversand, über eigene Vorlagen (`DIESEL_EMAIL_DU`/`_SIE`/`_FIRMA`
+   + `_HTML`, Platzhalter `{anrede}`, `{vorname}`, `{jahr}`), und mit
+   **Pause zwischen den E-Mails** (zufällig 3–7 Minuten, wie beim
+   Rechnungsversand). Bricht bei einem echten SMTP-Fehler den gesamten
+   restlichen Versand ab (nichts geht dabei verloren, einfach erneut
+   `send` aufrufen). Ohne Jahresangabe wird jeweils das Vorjahr verwendet.
+   Erfolgreich versendete PDFs werden nach `DIESEL_ABLAGE_DIR` archiviert;
+   Kunden ohne hinterlegte E-Mail-Adresse werden übersprungen, deren PDF
+   bleibt im Versand-Ordner liegen und wird am Ende protokolliert (kein
+   automatischer Postversand, aber nichts geht unbemerkt unter).
 
 **Verworfener Ansatz:** Eine frühere Version hat den Dieselverbrauch
 selbst aus den Rechnungs-XML-Dateien erfasst (CSV-Protokoll) und ein
@@ -152,4 +165,8 @@ factur-x-Log-Meldungen, End-to-End-Lauf gegen die echte factur-x-Bibliothek
 (Version 7.10) inkl. Rücklesen der eingebetteten XML aus dem erzeugten PDF,
 sowie `dieselstatistik.py` gegen eine synthetische Mehrkunden-PDF
 (normaler Einzelkunde, Kunde ohne E-Mail, sowie ein über zwei Seiten
-laufender Kunde mit wiederholter Markierung).
+laufender Kunde mit wiederholter Markierung) - inklusive `split`/`send`
+getrennt, Übersichtsdatei-Inhalt, Wartezeit zwischen E-Mails (nur vor dem
+jeweils nächsten tatsächlichen Versand, nicht vor übersprungenen Kunden)
+und Abbruch des gesamten restlichen Versands bei einem simulierten
+SMTP-Fehler.
